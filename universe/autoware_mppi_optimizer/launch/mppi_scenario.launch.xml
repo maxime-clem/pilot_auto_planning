@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<launch>
+  <let name="share" value="$(find-pkg-share autoware_mppi_optimizer)"/>
+  <arg name="scenario" default="$(var share)/scenarios/recovery.yaml"/>
+  <arg name="modifier_params" default="$(var share)/config/scenario_modifier.param.yaml"/>
+  <arg name="vehicle" default="$(var share)/config/scenario_vehicle.param.yaml"/>
+  <arg name="simulator" default="$(var vehicle)"/>
+  <group>
+    <push-ros-namespace namespace="mppi_test"/>
+    <node pkg="autoware_mppi_optimizer" exec="mppi_scenario_publisher" name="reference" output="screen">
+      <param name="scenario" value="$(var scenario)"/>
+    </node>
+    <include file="$(find-pkg-share autoware_trajectory_modifier)/launch/trajectory_modifier.launch.xml">
+      <arg name="trajectory_modifier_param_path" value="$(var modifier_params)"/>
+      <arg name="vehicle_info_param_path" value="$(var vehicle)"/>
+      <arg name="simulator_model_param_path" value="$(var simulator)"/>
+      <arg name="input_trajectories" value="reference_trajectories"/>
+      <arg name="input_odometry" value="odometry"/>
+      <arg name="input_acceleration" value="acceleration"/>
+      <arg name="input_steering_status" value="steering"/>
+      <arg name="input_tracked_objects" value="tracked_objects"/>
+      <arg name="input_objects" value="predictions"/>
+      <arg name="input_pointcloud" value="pointcloud"/>
+      <arg name="input_vector_map" value="map"/>
+      <arg name="input_route" value="route"/>
+      <arg name="input_traffic_signals" value="signals"/>
+      <arg name="input_external_velocity_limit_mps" value="limit"/>
+      <arg name="input_scenario_max_velocity_mps" value="max_velocity"/>
+      <arg name="input_velocity_limit_clear_command" value="clear_limit"/>
+      <arg name="input_mpc_predicted_trajectory" value="mpc_prediction"/>
+      <arg name="output_trajectory" value="trajectory"/>
+      <arg name="output_trajectories" value="candidates"/>
+      <arg name="output_current_velocity_limit_mps" value="current_limit"/>
+    </include>
+  </group>
+</launch>
