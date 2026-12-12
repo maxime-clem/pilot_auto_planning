@@ -28,6 +28,7 @@ namespace fs = std::filesystem;
 
 struct Options
 {
+  bool frame = false;
   std::string scenario, info, simulator;
   fs::path output{"mppi_results"};
   std::string params = ament_index_cpp::get_package_share_directory("autoware_mppi_optimizer") +
@@ -36,6 +37,10 @@ struct Options
   {
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];
+      if (arg == "--frame") {
+        frame = true;
+        continue;
+      }
       if (i + 1 >= argc) throw std::invalid_argument("Missing value for " + arg);
       const std::string value = argv[++i];
       if (arg == "--scenario")
@@ -103,44 +108,69 @@ int run(const Options & args)
   auto cycles = file(args.output / "cycles.csv");
   cycles << "tick,t,x,y,yaw,v,accel,steer,status,reason,eligible,unsafe_fraction,ess,lambda,seed,"
             "reset,ms\n";
-  const State ego = scene.initial;
-  const int tick = 0;
-  const auto projection = path.project(ego.pose.x, ego.pose.y);
-  auto ref = path.horizon(projection.s, scene.speed, scene.geometry.type == "stop");
-  ref.header.stamp = rclcpp::Time(1000000000LL + tick * 100000000LL);
-  Odometry odom;
-  odom.header = ref.header;
-  odom.pose.pose = message(ego.pose);
-  odom.twist.twist.linear.x = ego.speed;
-  geometry_msgs::msg::AccelWithCovarianceStamped accel;
-  accel.accel.accel.linear.x = ego.accel;
-  autoware_vehicle_msgs::msg::SteeringReport steer;
-  steer.steering_tire_angle = ego.steer;
-  auto objects = scene.objects(tick * dt);
-  objects.header = ref.header;
-  const auto result =
-    solver.optimizeTrajectory(ref, odom, accel, steer, objects, scene.borders, {}, scene.limits);
-  const auto & d = result.debug;
-  const std::string status = d.was_rejected                      ? "rejected"
-                             : result.optimized_point_count == 0 ? "skipped"
-                             : !d.validation.isValid()           ? "invalid"
-                                                                 : "accepted";
-  for (size_t i = 0; i < ref.points.size(); ++i) {
-    const auto & a = ref.points[i];
-    const auto & b = result.trajectory.points.at(i);
-    horizons << tick << ',' << i + 1 << ',' << a.pose.position.x << ',' << a.pose.position.y << ','
-             << a.longitudinal_velocity_mps << ',' << b.pose.position.x << ',' << b.pose.position.y
-             << ',' << b.longitudinal_velocity_mps << ',' << status << '\n';
+  auto plant = file(args.output / "plant.csv");
+  plant << "t,x,y,yaw,v,accel,steer,accel_cmd,steer_cmd,lateral_error,heading_error,progress\n";
+  State ego = scene.initial;
+  const auto start = path.project(ego.pose.x, ego.pose.y).s;
+  auto record = [&](int k, FirstOrderDubinsMppiControl cmd) {
+    const auto position = path.project(ego.pose.x, ego.pose.y);
+    const double yaw_error = std::remainder(ego.pose.yaw - path.at(position.s).yaw, 2 * M_PI);
+    plant << k * dt << ',' << ego.pose.x << ',' << ego.pose.y << ',' << ego.pose.yaw << ','
+          << ego.speed << ',' << ego.accel << ',' << ego.steer << ',' << cmd.accel_cmd << ','
+          << cmd.steer_cmd << ',' << position.lateral << ',' << yaw_error << ','
+          << position.s - start << '\n';
+  };
+  record(0, {});
+  const double seconds = number(root, "duration_s", dt);
+  if (seconds < dt || seconds > 3600 || std::abs(seconds / dt - std::round(seconds / dt)) > 1e-6)
+    throw std::invalid_argument("duration_s must be a positive multiple of 0.1 up to 3600");
+  const int steps = args.frame ? 1 : static_cast<int>(std::lround(seconds / dt));
+  for (int tick = 0; tick < steps; ++tick) {
+    const auto projection = path.project(ego.pose.x, ego.pose.y);
+    auto ref = path.horizon(projection.s, scene.speed, scene.geometry.type == "stop");
+    ref.header.stamp = rclcpp::Time(1000000000LL + tick * 100000000LL);
+    Odometry odom;
+    odom.header = ref.header;
+    odom.pose.pose = message(ego.pose);
+    odom.twist.twist.linear.x = ego.speed;
+    geometry_msgs::msg::AccelWithCovarianceStamped accel;
+    accel.accel.accel.linear.x = ego.accel;
+    autoware_vehicle_msgs::msg::SteeringReport steer;
+    steer.steering_tire_angle = ego.steer;
+    auto objects = scene.objects(tick * dt);
+    objects.header = ref.header;
+    const auto result =
+      solver.optimizeTrajectory(ref, odom, accel, steer, objects, scene.borders, {}, scene.limits);
+    const auto & d = result.debug;
+    const std::string status = d.was_rejected                      ? "rejected"
+                               : result.optimized_point_count == 0 ? "skipped"
+                               : !d.validation.isValid()           ? "invalid"
+                                                                   : "accepted";
+    for (size_t i = 0; i < ref.points.size(); ++i) {
+      const auto & a = ref.points[i];
+      const auto & b = result.trajectory.points.at(i);
+      horizons << tick << ',' << i + 1 << ',' << a.pose.position.x << ',' << a.pose.position.y
+               << ',' << a.longitudinal_velocity_mps << ',' << b.pose.position.x << ','
+               << b.pose.position.y << ',' << b.longitudinal_velocity_mps << ',' << status << '\n';
+    }
+    const auto & ess = d.iteration_effective_sample_sizes;
+    cycles << tick << ',' << tick * dt << ',' << ego.pose.x << ',' << ego.pose.y << ','
+           << ego.pose.yaw << ',' << ego.speed << ',' << ego.accel << ',' << ego.steer << ','
+           << status << ',' << to_string(d.validation.reasons) << ',' << d.eligible_rollout_count
+           << ',' << d.unsafe_rollout_fraction << ',' << (ess.empty() ? 0 : ess.back()) << ','
+           << d.lambda_used << ',' << to_string(d.nominal_seed_source) << ','
+           << to_string(d.nominal_reset_reason) << ',' << d.timing.total_ms << '\n';
+    if (status != "accepted" || !d.applied_plant.valid) {
+      std::cerr << "Stopped at tick " << tick << ": " << status << " ("
+                << to_string(d.validation.reasons) << ")\n";
+      return 1;
+    }
+    const auto & next = d.applied_plant;
+    ego = {{next.x, next.y, next.yaw}, next.velocity, next.acceleration, next.steering};
+    record(tick + 1, next.applied_control);
   }
-  const auto & ess = d.iteration_effective_sample_sizes;
-  cycles << tick << ',' << tick * dt << ',' << ego.pose.x << ',' << ego.pose.y << ','
-         << ego.pose.yaw << ',' << ego.speed << ',' << ego.accel << ',' << ego.steer << ','
-         << status << ',' << to_string(d.validation.reasons) << ',' << d.eligible_rollout_count
-         << ',' << d.unsafe_rollout_fraction << ',' << (ess.empty() ? 0 : ess.back()) << ','
-         << d.lambda_used << ',' << to_string(d.nominal_seed_source) << ','
-         << to_string(d.nominal_reset_reason) << ',' << d.timing.total_ms << '\n';
-  std::cout << status << " (" << to_string(d.validation.reasons) << ")\n";
-  return status == "accepted" ? 0 : 1;
+  std::cout << "Accepted " << steps << " cycles, wrote " << args.output << "\n";
+  return 0;
 }
 }  // namespace autoware::mppi_optimizer::scenario
 
@@ -148,7 +178,7 @@ int main(int argc, char ** argv)
 {
   using namespace autoware::mppi_optimizer::scenario;
   if (argc == 1 || std::string(argv[1]) == "--help") {
-    std::cout << "mppi_scenario_sim --scenario FILE [--out-dir DIR] [--params-yaml FILE] "
+    std::cout << "mppi_scenario_sim --scenario FILE [--frame] [--out-dir DIR] [--params-yaml FILE] "
                  "[--vehicle-info-yaml FILE --simulator-yaml FILE]\n";
     return argc == 1 ? 2 : 0;
   }

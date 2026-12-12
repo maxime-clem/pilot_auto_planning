@@ -1,0 +1,3 @@
+duration_s: 5.0
+reference: {type: stop, length_m: 20, velocity_mps: 5}
+optimizer: {min_optimization_length: 0.0}

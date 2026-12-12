@@ -651,6 +651,7 @@ if(CUDA_AVAIL)
     scripts/mppi_offline_tuner.py
     scripts/mppi_debug_visualizer.py
     scripts/mppi_open_loop_line_sim_plot.py
+    scripts/mppi_scenario_plot.py
     DESTINATION lib/${PROJECT_NAME}
   )
 endif()

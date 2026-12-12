@@ -1,0 +1,2 @@
+duration_s: 5.0
+reference: {type: arc, radius_m: 60, velocity_mps: 5}

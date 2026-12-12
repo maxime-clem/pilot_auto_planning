@@ -1,0 +1,2 @@
+duration_s: 9.0
+reference: {type: lane_change, amplitude_m: 3.5, transition_m: 35}

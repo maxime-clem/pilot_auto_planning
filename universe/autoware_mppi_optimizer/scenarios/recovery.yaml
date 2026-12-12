@@ -1,0 +1,3 @@
+duration_s: 6.0
+reference: {type: straight, velocity_mps: 5.0}
+ego: {y: 0.5, yaw_deg: 1.0}
