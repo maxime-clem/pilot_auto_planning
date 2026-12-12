@@ -23,6 +23,7 @@
 #include <boost/geometry/geometries/segment.hpp>
 #include <boost/geometry/strategies/strategies.hpp>
 
+#include <map>
 #include <numeric>
 
 namespace autoware::mppi_optimizer::scenario
@@ -51,13 +52,22 @@ struct Clearance
   double clearance = std::numeric_limits<double>::infinity();
   double border = std::numeric_limits<double>::infinity();
 
+  std::map<std::string, double> objects;
+
+  void include(const std::string & id, double distance)
+  {
+    clearance = std::min(clearance, distance);
+    auto it = objects.emplace(id, distance).first;
+    it->second = std::min(it->second, distance);
+  }
+
   void update(
     const Scene & scene, const FirstOrderDubinsMppiVehicleParams & v, const Pose & pose, double t)
   {
     if (scene.obstacles.empty() && scene.borders.empty()) return;
     const auto car = footprint(pose, v.ego_length, v.ego_width, v.ego_axle_to_box_center);
     for (const auto & o : scene.obstacles) {
-      clearance = std::min(clearance, bg::distance(car, footprint(o.at(t), o.length, o.width)));
+      include(o.id, bg::distance(car, footprint(o.at(t), o.length, o.width)));
     }
     for (const auto & b : scene.borders) {
       border =
@@ -89,6 +99,53 @@ struct Metrics
   double max_lateral_jerk = 0, previous_lateral_accel = 0, jerk_sq = 0;
   size_t collisions = 0;
   State previous;
+  double stopped_s = 0, pass_s = -1, return_s = -1;
+  bool yielded = false, has_target = false;
+  int steer_sign = 0, reversals = 0;
+  int min_eligible = std::numeric_limits<int>::max();
+  double min_ess = std::numeric_limits<double>::infinity();
+
+  // A pass is complete when the entire ego footprint has cleared the far end
+  // of the target along the road's initial heading (straight-road fixtures).
+  void observePass(
+    const Scene & scene, const FirstOrderDubinsMppiVehicleParams & v, const State & ego, double t,
+    double lateral)
+  {
+    if (scene.pass_target.empty()) return;
+    has_target = true;
+    if (pass_s < 0) {
+      if (ego.speed < 0.8 * scene.speed) yielded = true;
+      const auto & target = *std::find_if(
+        scene.obstacles.begin(), scene.obstacles.end(),
+        [&](const auto & o) { return o.id == scene.pass_target; });
+      const double a = scene.geometry.origin.yaw;
+      auto extent = [a](double yaw, double length, double width) {
+        return (length * std::abs(std::cos(yaw - a)) + width * std::abs(std::sin(yaw - a))) / 2;
+      };
+      const double separation = (ego.pose.x - target.initial.x) * std::cos(a) +
+                                (ego.pose.y - target.initial.y) * std::sin(a) +
+                                v.ego_axle_to_box_center * std::cos(ego.pose.yaw - a);
+      if (
+        separation <= extent(ego.pose.yaw, v.ego_length, v.ego_width) +
+                        extent(target.initial.yaw, target.length, target.width))
+        return;
+      pass_s = t;
+    }
+    if (std::abs(lateral) > 0.3)
+      return_s = -1;
+    else if (return_s < 0)
+      return_s = t;
+  }
+
+  std::string outcome(const std::string & status) const
+  {
+    if (collisions) return "collision";
+    if (status != "accepted") return status;
+    if (pass_s >= 0) return yielded ? "yielded_and_passed" : "passed";
+    if (previous.speed <= 0.2) return "stopped";
+    return has_target ? "timeout" : "completed";
+  }
+
   std::vector<double> times;
 
   void observe(
@@ -108,6 +165,13 @@ struct Metrics
       max_jerk = std::max(max_jerk, std::abs(ego.accel - previous.accel) / dt);
       max_steer_rate = std::max(max_steer_rate, std::abs(ego.steer - previous.steer) / dt);
     }
+    if (samples && ego.speed <= 0.2) stopped_s += dt;
+    if (std::abs(ego.steer) > 0.01) {
+      const int sign = ego.steer > 0 ? 1 : -1;
+      if (steer_sign && sign != steer_sign) ++reversals;
+      steer_sign = sign;
+    }
+    observePass(scene, v, ego, t, lateral);
     ++samples;
     previous = ego;
     progress = distance;
@@ -124,14 +188,14 @@ struct Metrics
     Clearance sample;
     sample.update(scene, v, ego.pose, t);
     if (std::min(sample.clearance, sample.border) <= 0) ++collisions;
-    actual.clearance = std::min(actual.clearance, sample.clearance);
+    for (const auto & [id, d] : sample.objects) actual.include(id, d);
     actual.border = std::min(actual.border, sample.border);
   }
 
   YAML::Node report(const YAML::Node & eval, const std::string & status, const std::string & reason)
   {
     keys(
-      eval, {"expected_status", "reason", "min_progress_m", "max_rms_lateral_m",
+      eval, {"expected_status", "outcomes", "reason", "min_progress_m", "max_rms_lateral_m",
              "max_final_lateral_m", "max_jerk_mps3", "min_clearance_m", "min_border_m",
              "max_overspeed_mps", "require_collision_free", "max_final_speed_mps",
              "min_horizon_clearance_m", "min_horizon_border_m", "max_lateral_jerk_mps3"});
@@ -140,6 +204,18 @@ struct Metrics
     const double rms = std::sqrt(lateral_sq / samples);
     YAML::Node out;
     out["status"] = status;
+    const auto result = outcome(status);
+    out["outcome"] = result;
+    out["stopped_s"] = stopped_s;
+    out["steering_reversals"] = reversals;
+    if (pass_s >= 0) out["pass_s"] = pass_s;
+    if (return_s >= 0) out["return_after_pass_s"] = return_s - pass_s;
+    if (std::isfinite(min_ess)) out["min_ess"] = min_ess;
+    for (const auto & [id, distance] : actual.objects) {
+      out["objects"][id]["executed_m"] = distance;
+      if (reference.objects.count(id)) out["objects"][id]["reference_m"] = reference.objects.at(id);
+      if (optimized.objects.count(id)) out["objects"][id]["horizon_m"] = optimized.objects.at(id);
+    }
     out["reason"] = reason;
     out["cycles"] = times.size();
     out["executed_steps"] = samples - 1;
@@ -172,7 +248,14 @@ struct Metrics
       out["p99_ms"] = times.at(static_cast<size_t>(std::ceil(0.99 * times.size())) - 1);
     }
     std::vector<std::string> failures;
-    if (status != expected) failures.push_back("expected " + expected);
+    if (eval && eval["outcomes"]) {
+      if (eval["expected_status"])
+        throw std::invalid_argument("Choose outcomes or expected_status");
+      const auto allowed = eval["outcomes"].as<std::vector<std::string>>();
+      if (std::find(allowed.begin(), allowed.end(), result) == allowed.end())
+        failures.push_back("outcome");
+    } else if (status != expected)
+      failures.push_back("expected " + expected);
     if (eval && eval["reason"] && reason != eval["reason"].as<std::string>())
       failures.push_back("reason");
     auto check = [&](const std::string & key, double value, bool minimum = false) {

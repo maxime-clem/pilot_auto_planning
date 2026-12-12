@@ -2,7 +2,8 @@
 duration_s: 12.0
 reference: {type: straight, length_m: 220, velocity_mps: 8}
 road: {left_border_m: 5.25, right_border_m: -1.75}
+pass_target: parked
 obstacles:
-  - {x: 35, y: 0}
-  - {x: 40, y: 3.5, velocity_mps: 9}
-evaluation: {min_clearance_m: 0.1, min_progress_m: 50}
+  - {id: parked, x: 35, y: 0}
+  - {id: adjacent_0, x: 40, y: 3.5, velocity_mps: 9}
+evaluation: {min_clearance_m: 0.1, outcomes: [passed, yielded_and_passed], min_progress_m: 50}

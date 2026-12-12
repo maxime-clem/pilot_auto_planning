@@ -113,6 +113,8 @@ int run(const Options & args)
   for (const auto & o : scene.obstacles)
     geometry << "object," << o.initial.x << ',' << o.initial.y << ',' << o.initial.yaw << ','
              << o.speed << ',' << o.length << ',' << o.width << ",,\n";
+  auto tracks = file(args.output / "objects.csv");
+  tracks << "tick,id,x,y,yaw,length,width\n";
   auto horizons = file(args.output / "horizons.csv");
   horizons << "tick,step,ref_x,ref_y,ref_v,x,y,v,status\n";
   auto cycles = file(args.output / "cycles.csv");
@@ -127,6 +129,11 @@ int run(const Options & args)
   auto actual_vehicle = p.vehicle;
   actual_vehicle.wheel_base = model.wheelBase();
   auto record = [&](int k, FirstOrderDubinsMppiControl cmd) {
+    for (const auto & o : scene.obstacles) {
+      const auto pose = o.at(k * dt);
+      tracks << k << ',' << o.id << ',' << pose.x << ',' << pose.y << ',' << pose.yaw << ','
+             << o.length << ',' << o.width << '\n';
+    }
     const auto position = path.project(ego.pose.x, ego.pose.y);
     const double yaw_error = std::remainder(ego.pose.yaw - path.at(position.s).yaw, 2 * M_PI);
     const double target = scene.geometry.type == "stop"
@@ -179,6 +186,8 @@ int run(const Options & args)
                << b.pose.position.y << ',' << b.longitudinal_velocity_mps << ',' << status << '\n';
     }
     const auto & ess = d.iteration_effective_sample_sizes;
+    metrics.min_eligible = std::min(metrics.min_eligible, d.eligible_rollout_count);
+    if (!ess.empty()) metrics.min_ess = std::min(metrics.min_ess, static_cast<double>(ess.back()));
     cycles << tick << ',' << tick * dt << ',' << ego.pose.x << ',' << ego.pose.y << ','
            << ego.pose.yaw << ',' << ego.speed << ',' << ego.accel << ',' << ego.steer << ','
            << status << ',' << to_string(d.validation.reasons) << ',' << d.eligible_rollout_count
@@ -200,10 +209,18 @@ int run(const Options & args)
   cycles.close();
   plant.close();
   geometry.close();
+  tracks.close();
   auto report = metrics.report(
     args.frame ? YAML::Node(YAML::NodeType::Undefined) : root["evaluation"], status, reason);
   report["iterations"] = p.cost.max_iter;
-  report["seed"] = solver.performanceReport().seed;
+  const auto performance = solver.performanceReport();
+  report["seed"] = performance.seed;
+  report["vehicle_length_m"] = p.vehicle.ego_length;
+  report["vehicle_width_m"] = p.vehicle.ego_width;
+  report["axle_offset_m"] = p.vehicle.ego_axle_to_box_center;
+  if (performance.rollouts > 0)
+    report["min_eligible_fraction"] =
+      static_cast<double>(metrics.min_eligible) / performance.rollouts;
   auto summary = file(args.output / "summary.yaml");
   summary << report << '\n';
   summary.close();

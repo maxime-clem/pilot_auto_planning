@@ -85,4 +85,55 @@ TEST(Scenario, IndependentDelayDoesNotUsePredictedState)
   EXPECT_GT(ego.steer, 0);
   EXPECT_GT(ego.pose.y, 0);
 }
+
+TEST(Scenario, PassRequiresRearClearanceAndReportsPerObjectDistances)
+{
+  const Scene scene(YAML::Load(R"(
+reference: {type: straight}
+pass_target: parked
+obstacles:
+  - {id: parked, x: 10, y: -3, length_m: 4, width_m: 2}
+  - {id: moving, x: 0, y: 5, velocity_mps: 5, width_m: 2}
+)"));
+  FirstOrderDubinsMppiVehicleParams v;
+  v.ego_length = 4;
+  v.ego_width = 2;
+  v.ego_axle_to_box_center = 1;
+  Metrics m;
+  auto ego = scene.initial;
+  m.observe(scene, v, ego, 0, 0, 0, 0, 5);
+  ego.speed = 0;
+  ego.pose.x = 13;
+  m.observe(scene, v, ego, dt, 0, 0, 13, 5);
+  EXPECT_EQ(m.outcome("accepted"), "stopped");
+  EXPECT_EQ(m.outcome("rejected"), "rejected");
+  ego.speed = 5;
+  ego.pose.x = 14;
+  m.observe(scene, v, ego, 2 * dt, 0, 0, 14, 5);
+  auto report = m.report(YAML::Load("outcomes: [yielded_and_passed]"), "accepted", "none");
+  EXPECT_TRUE(report["passed"].as<bool>());
+  EXPECT_DOUBLE_EQ(report["pass_s"].as<double>(), 2 * dt);
+  EXPECT_DOUBLE_EQ(report["stopped_s"].as<double>(), dt);
+  EXPECT_DOUBLE_EQ(report["objects"]["moving"]["executed_m"].as<double>(), 3.0);
+  EXPECT_DOUBLE_EQ(report["objects"]["parked"]["executed_m"].as<double>(), 1.0);
+  m.collisions++;
+  EXPECT_EQ(m.outcome("rejected"), "collision");
+}
+
+TEST(Scenario, TargetMustBeUniqueAndStationary)
+{
+  EXPECT_THROW(
+    Scene(YAML::Load(R"(
+reference: {type: straight}
+obstacles: [{x: 1, y: 2, id: a}, {x: 3, y: 4, id: a}]
+)")),
+    std::invalid_argument);
+  EXPECT_THROW(
+    Scene(YAML::Load(R"(
+reference: {type: straight}
+pass_target: a
+obstacles: [{x: 1, y: 2, id: a, velocity_mps: 3}]
+)")),
+    std::invalid_argument);
+}
 }  // namespace autoware::mppi_optimizer::scenario

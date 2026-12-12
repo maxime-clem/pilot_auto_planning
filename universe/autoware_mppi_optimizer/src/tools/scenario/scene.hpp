@@ -55,6 +55,7 @@ struct Object
 {
   Pose initial;
   double length, width, speed;
+  std::string id;
   Pose at(double time) const
   {
     auto p = initial;
@@ -127,6 +128,7 @@ struct Scene
   double speed;
   State initial;
   std::vector<Object> obstacles;
+  std::string pass_target;
   std::vector<Segment> borders;
   FirstOrderDubinsMppiKinematicLimits limits;
 
@@ -134,7 +136,7 @@ struct Scene
   {
     keys(
       root, {"reference", "ego", "road", "obstacles", "optimizer", "duration_s", "evaluation",
-             "perturbation", "plant", "velocity_limit_mps"});
+             "perturbation", "plant", "velocity_limit_mps", "pass_target"});
     const auto ref = root["reference"];
     keys(
       ref, {"type", "length_m", "radius_m", "amplitude_m", "wavelength_m", "transition_m",
@@ -193,14 +195,30 @@ struct Scene
     if (root["obstacles"] && !root["obstacles"].IsSequence())
       throw std::invalid_argument("Expected an obstacle list");
     for (const auto & item : root["obstacles"]) {
-      keys(item, {"x", "y", "yaw_deg", "length_m", "width_m", "velocity_mps"});
+      keys(item, {"id", "x", "y", "yaw_deg", "length_m", "width_m", "velocity_mps"});
       Object o{
         {number(item, "x", NAN), number(item, "y", NAN), number(item, "yaw_deg", 0) * M_PI / 180},
         number(item, "length_m", 4.5),
         number(item, "width_m", 1.8),
-        number(item, "velocity_mps", 0)};
+        number(item, "velocity_mps", 0),
+        item["id"].as<std::string>("object_" + std::to_string(obstacles.size()))};
+      if (
+        o.id.empty() ||
+        o.id.find_first_not_of(
+          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") !=
+          std::string::npos ||
+        std::any_of(
+          obstacles.begin(), obstacles.end(), [&](const auto & other) { return other.id == o.id; }))
+        throw std::invalid_argument("Invalid or duplicate object id " + o.id);
       if (o.length <= 0 || o.width <= 0) throw std::invalid_argument("Invalid obstacle size");
       obstacles.push_back(o);
+    }
+    if (root["pass_target"]) {
+      pass_target = root["pass_target"].as<std::string>();
+      if (std::none_of(obstacles.begin(), obstacles.end(), [&](const Object & o) {
+            return o.id == pass_target && o.speed == 0;
+          }))
+        throw std::invalid_argument("pass_target must name a stationary obstacle");
     }
   }
 

@@ -2,22 +2,23 @@
 duration_s: 12.0
 reference: {type: straight, length_m: 220, velocity_mps: 8}
 road: {left_border_m: 5.25, right_border_m: -1.75}
+pass_target: parked
 obstacles:
-  - {x: 35, y: 0}
-  - {x: 37, y: 3.5, velocity_mps: 8}
-  - {x: 29, y: 3.5, velocity_mps: 8}
-  - {x: 21, y: 3.5, velocity_mps: 8}
-  - {x: 13, y: 3.5, velocity_mps: 8}
-  - {x: 5, y: 3.5, velocity_mps: 8}
-  - {x: -3, y: 3.5, velocity_mps: 8}
-  - {x: -11, y: 3.5, velocity_mps: 8}
-  - {x: -19, y: 3.5, velocity_mps: 8}
-  - {x: -27, y: 3.5, velocity_mps: 8}
-  - {x: -35, y: 3.5, velocity_mps: 8}
-  - {x: -43, y: 3.5, velocity_mps: 8}
-  - {x: -51, y: 3.5, velocity_mps: 8}
-  - {x: -59, y: 3.5, velocity_mps: 8}
-  - {x: -67, y: 3.5, velocity_mps: 8}
-  - {x: -75, y: 3.5, velocity_mps: 8}
-  - {x: -83, y: 3.5, velocity_mps: 8}
-evaluation: {min_clearance_m: 0.1, max_final_speed_mps: 0.2}
+  - {id: parked, x: 35, y: 0}
+  - {id: adjacent_0, x: 37, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_1, x: 29, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_2, x: 21, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_3, x: 13, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_4, x: 5, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_5, x: -3, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_6, x: -11, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_7, x: -19, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_8, x: -27, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_9, x: -35, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_10, x: -43, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_11, x: -51, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_12, x: -59, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_13, x: -67, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_14, x: -75, y: 3.5, velocity_mps: 8}
+  - {id: adjacent_15, x: -83, y: 3.5, velocity_mps: 8}
+evaluation: {min_clearance_m: 0.1, outcomes: [stopped, rejected]}
