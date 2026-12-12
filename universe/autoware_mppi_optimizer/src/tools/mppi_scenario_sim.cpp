@@ -12,10 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "scenario/metrics.hpp"
 #include "scenario/parameters.hpp"
-#include "scenario/scene.hpp"
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
+
+#include <cuda_runtime_api.h>
 
 #include <filesystem>
 #include <fstream>
@@ -112,9 +114,15 @@ int run(const Options & args)
   plant << "t,x,y,yaw,v,accel,steer,accel_cmd,steer_cmd,lateral_error,heading_error,progress\n";
   State ego = scene.initial;
   const auto start = path.project(ego.pose.x, ego.pose.y).s;
+  Metrics metrics;
   auto record = [&](int k, FirstOrderDubinsMppiControl cmd) {
     const auto position = path.project(ego.pose.x, ego.pose.y);
     const double yaw_error = std::remainder(ego.pose.yaw - path.at(position.s).yaw, 2 * M_PI);
+    const double target = scene.geometry.type == "stop"
+                            ? scene.speed * std::sqrt(std::max(0.0, 1 - position.s / path.length()))
+                            : scene.speed;
+    metrics.observe(
+      scene, p.vehicle, ego, k * dt, position.lateral, yaw_error, position.s - start, target);
     plant << k * dt << ',' << ego.pose.x << ',' << ego.pose.y << ',' << ego.pose.yaw << ','
           << ego.speed << ',' << ego.accel << ',' << ego.steer << ',' << cmd.accel_cmd << ','
           << cmd.steer_cmd << ',' << position.lateral << ',' << yaw_error << ','
@@ -125,6 +133,7 @@ int run(const Options & args)
   if (seconds < dt || seconds > 3600 || std::abs(seconds / dt - std::round(seconds / dt)) > 1e-6)
     throw std::invalid_argument("duration_s must be a positive multiple of 0.1 up to 3600");
   const int steps = args.frame ? 1 : static_cast<int>(std::lround(seconds / dt));
+  std::string status, reason;
   for (int tick = 0; tick < steps; ++tick) {
     const auto projection = path.project(ego.pose.x, ego.pose.y);
     auto ref = path.horizon(projection.s, scene.speed, scene.geometry.type == "stop");
@@ -142,10 +151,12 @@ int run(const Options & args)
     const auto result =
       solver.optimizeTrajectory(ref, odom, accel, steer, objects, scene.borders, {}, scene.limits);
     const auto & d = result.debug;
-    const std::string status = d.was_rejected                      ? "rejected"
-                               : result.optimized_point_count == 0 ? "skipped"
-                               : !d.validation.isValid()           ? "invalid"
-                                                                   : "accepted";
+    metrics.times.push_back(d.timing.total_ms);
+    reason = to_string(d.validation.reasons);
+    status = d.was_rejected                      ? "rejected"
+             : result.optimized_point_count == 0 ? "skipped"
+             : !d.validation.isValid()           ? "invalid"
+                                                 : "accepted";
     for (size_t i = 0; i < ref.points.size(); ++i) {
       const auto & a = ref.points[i];
       const auto & b = result.trajectory.points.at(i);
@@ -160,17 +171,24 @@ int run(const Options & args)
            << ',' << d.unsafe_rollout_fraction << ',' << (ess.empty() ? 0 : ess.back()) << ','
            << d.lambda_used << ',' << to_string(d.nominal_seed_source) << ','
            << to_string(d.nominal_reset_reason) << ',' << d.timing.total_ms << '\n';
-    if (status != "accepted" || !d.applied_plant.valid) {
+    if (status == "accepted" && !d.applied_plant.valid)
+      throw std::runtime_error("Missing plant snapshot");
+    if (status != "accepted") {
       std::cerr << "Stopped at tick " << tick << ": " << status << " ("
                 << to_string(d.validation.reasons) << ")\n";
-      return 1;
+      break;
     }
     const auto & next = d.applied_plant;
     ego = {{next.x, next.y, next.yaw}, next.velocity, next.acceleration, next.steering};
     record(tick + 1, next.applied_control);
   }
-  std::cout << "Accepted " << steps << " cycles, wrote " << args.output << "\n";
-  return 0;
+  auto report = metrics.report(
+    args.frame ? YAML::Node(YAML::NodeType::Undefined) : root["evaluation"], status, reason);
+  report["iterations"] = p.cost.max_iter;
+  report["seed"] = solver.performanceReport().seed;
+  file(args.output / "summary.yaml") << report << '\n';
+  std::cout << report << "\n";
+  return report["passed"].as<bool>() ? 0 : 1;
 }
 }  // namespace autoware::mppi_optimizer::scenario
 
@@ -181,6 +199,16 @@ int main(int argc, char ** argv)
     std::cout << "mppi_scenario_sim --scenario FILE [--frame] [--out-dir DIR] [--params-yaml FILE] "
                  "[--vehicle-info-yaml FILE --simulator-yaml FILE]\n";
     return argc == 1 ? 2 : 0;
+  }
+  int devices = 0;
+  const auto error = cudaGetDeviceCount(&devices);
+  if (error == cudaErrorNoDevice || (error == cudaSuccess && devices == 0)) {
+    std::cerr << "Scenario requires a CUDA device\n";
+    return 77;
+  }
+  if (error != cudaSuccess) {
+    std::cerr << cudaGetErrorString(error) << "\n";
+    return 2;
   }
   rclcpp::init(0, nullptr);
   int code = 2;

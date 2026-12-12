@@ -1,0 +1,4 @@
+duration_s: 0.5
+reference: {type: straight, velocity_mps: 5}
+optimizer: {max_iter: 2}
+evaluation: {min_progress_m: 2, max_rms_lateral_m: 0.1}

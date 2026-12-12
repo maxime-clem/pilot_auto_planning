@@ -342,7 +342,7 @@ if(CUDA_AVAIL)
   )
   find_package(yaml-cpp REQUIRED)
   add_executable(mppi_scenario_sim src/tools/mppi_scenario_sim.cpp)
-  target_link_libraries(mppi_scenario_sim ${PROJECT_NAME} yaml-cpp ament_index_cpp::ament_index_cpp)
+  target_link_libraries(mppi_scenario_sim ${PROJECT_NAME} ${CUDA_LIBRARIES} yaml-cpp ament_index_cpp::ament_index_cpp)
   mppi_link_acados_runtime(mppi_scenario_sim)
 
   add_executable(mppi_open_loop_line_sim
@@ -391,6 +391,17 @@ if(CUDA_AVAIL)
   )
 
   if(BUILD_TESTING)
+    ament_add_gtest(test_scenario_metrics test/test_scenario_metrics.cpp)
+    target_include_directories(test_scenario_metrics PRIVATE src/tools)
+    target_link_libraries(test_scenario_metrics mppi_trajectory_utils yaml-cpp)
+    set_tests_properties(test_scenario_metrics PROPERTIES LABELS "cpu;scenario" TIMEOUT 30)
+
+    foreach(scene straight blocked)
+      add_test(NAME scenario_${scene} COMMAND mppi_scenario_sim
+        --scenario ${CMAKE_CURRENT_SOURCE_DIR}/scenarios/${scene}.yaml
+        --out-dir ${CMAKE_CURRENT_BINARY_DIR}/scenarios/${scene})
+      set_tests_properties(scenario_${scene} PROPERTIES LABELS "gpu;scenario" SKIP_RETURN_CODE 77 TIMEOUT 90)
+    endforeach()
     ament_find_gtest()
 
     ament_add_gtest(test_trajectory_mppi_optimizer test/test_trajectory_mppi_optimizer.cpp)

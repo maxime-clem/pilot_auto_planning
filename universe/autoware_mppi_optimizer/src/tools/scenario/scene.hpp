@@ -87,8 +87,8 @@ struct Scene
   explicit Scene(const YAML::Node & root)
   {
     keys(
-      root,
-      {"reference", "ego", "road", "obstacles", "optimizer", "duration_s", "velocity_limit_mps"});
+      root, {"reference", "ego", "road", "obstacles", "optimizer", "duration_s", "evaluation",
+             "velocity_limit_mps"});
     const auto ref = root["reference"];
     keys(
       ref, {"type", "length_m", "radius_m", "amplitude_m", "wavelength_m", "transition_m",
