@@ -136,4 +136,62 @@ obstacles: [{x: 1, y: 2, id: a, velocity_mps: 3}]
 )")),
     std::invalid_argument);
 }
+
+TEST(Scenario, ScriptedTruthAndPredictionAreIndependent)
+{
+  Scene scene(YAML::Load(R"(
+reference: {type: straight}
+obstacles:
+  - id: merging
+    x: 4
+    y: 3
+    prediction: scripted
+    motion:
+      type: piecewise
+      states:
+        - {time_s: 0, velocity_mps: 4}
+        - {time_s: 2, velocity_mps: 2, lateral_m: -3}
+        - {time_s: 4, velocity_mps: 0}
+  - {x: 15, y: 1, velocity_mps: 1}
+)"));
+  auto & o = scene.obstacles.front();
+  EXPECT_NEAR(o.at(1).x, 7.5, 1e-8);
+  EXPECT_NEAR(o.at(1).y, 1.5, 1e-8);
+  EXPECT_NEAR(o.state(1).speed, 3.75, 1e-8);
+  EXPECT_NEAR(o.at(10).x, 12, 1e-8);
+  EXPECT_NEAR(o.at(10).y, 0, 1e-8);
+  auto tracks = scene.objects(1);
+  auto msg = scene.predictions(tracks, 1);
+  ASSERT_EQ(msg.objects.size(), 1U);
+  EXPECT_EQ(msg.objects.front().object_id, tracks.objects.front().object_id);
+  const auto & path = msg.objects.front().kinematics.predicted_paths.at(0);
+  EXPECT_EQ(path.time_step, duration(1));
+  ASSERT_EQ(path.path.size(), 81U);
+  EXPECT_EQ(path.path.front(), tracks.objects[0].kinematics.pose_with_covariance.pose);
+  EXPECT_NEAR(path.path[10].position.x, 10, 1e-8);
+  EXPECT_NEAR(path.path.back().position.x, 12, 1e-8);
+  o.prediction = "constant_velocity";
+  EXPECT_TRUE(scene.predictions(tracks, 1).objects.empty());
+  EXPECT_NEAR(o.forecast(1, 1).x, 10.5, 1e-8);
+  EXPECT_NEAR(o.forecast(1, 1).y, -0.75, 1e-8);
+  o.prediction = "frozen";
+  EXPECT_NEAR(o.forecast(1, 1).x, 7.5, 1e-8);
+  EXPECT_EQ(scene.objects(1), tracks);
+  EXPECT_NEAR(o.at(2).x, 10, 1e-8);
+}
+
+TEST(Scenario, RejectsNonIncreasingMotionTimes)
+{
+  EXPECT_THROW(
+    Scene(YAML::Load(R"(
+reference: {type: straight}
+obstacles:
+  - x: 2
+    y: 1
+    motion:
+      type: piecewise
+      states: [{time_s: 0, velocity_mps: 1}, {time_s: 0, velocity_mps: 2}]
+)")),
+    std::invalid_argument);
+}
 }  // namespace autoware::mppi_optimizer::scenario

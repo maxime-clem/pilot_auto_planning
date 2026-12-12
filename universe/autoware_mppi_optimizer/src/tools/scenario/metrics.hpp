@@ -62,12 +62,15 @@ struct Clearance
   }
 
   void update(
-    const Scene & scene, const FirstOrderDubinsMppiVehicleParams & v, const Pose & pose, double t)
+    const Scene & scene, const FirstOrderDubinsMppiVehicleParams & v, const Pose & pose, double t,
+    double ahead = 0)
   {
     if (scene.obstacles.empty() && scene.borders.empty()) return;
     const auto car = footprint(pose, v.ego_length, v.ego_width, v.ego_axle_to_box_center);
     for (const auto & o : scene.obstacles) {
-      include(o.id, bg::distance(car, footprint(o.at(t), o.length, o.width)));
+      include(
+        o.id, bg::distance(
+                car, footprint(ahead > 0 ? o.forecast(t, ahead) : o.at(t), o.length, o.width)));
     }
     for (const auto & b : scene.borders) {
       border =
@@ -77,14 +80,14 @@ struct Clearance
 
   void horizon(
     const Scene & scene, const FirstOrderDubinsMppiVehicleParams & v, const Trajectory & trajectory,
-    double t)
+    double t, bool forecast = false)
   {
     for (size_t i = 0; i < trajectory.points.size(); ++i) {
       const auto & pose = trajectory.points[i].pose;
       update(
         scene, v,
         {pose.position.x, pose.position.y, 2 * std::atan2(pose.orientation.z, pose.orientation.w)},
-        t + (i + 1) * dt);
+        forecast ? t : t + (i + 1) * dt, forecast ? (i + 1) * dt : 0);
     }
   }
 };
@@ -95,7 +98,7 @@ struct Metrics
   size_t samples = 0;
   double lateral_sq = 0, yaw_sq = 0, velocity_sq = 0, max_error = 0, final_error = 0, progress = 0;
   double max_jerk = 0, max_steer_rate = 0, max_lateral_accel = 0, max_accel = 0, overspeed = 0;
-  Clearance actual, reference, optimized;
+  Clearance actual, reference, optimized, forecast;
   double max_lateral_jerk = 0, previous_lateral_accel = 0, jerk_sq = 0;
   size_t collisions = 0;
   State previous;
@@ -213,6 +216,7 @@ struct Metrics
     if (std::isfinite(min_ess)) out["min_ess"] = min_ess;
     for (const auto & [id, distance] : actual.objects) {
       out["objects"][id]["executed_m"] = distance;
+      if (forecast.objects.count(id)) out["objects"][id]["predicted_m"] = forecast.objects.at(id);
       if (reference.objects.count(id)) out["objects"][id]["reference_m"] = reference.objects.at(id);
       if (optimized.objects.count(id)) out["objects"][id]["horizon_m"] = optimized.objects.at(id);
     }

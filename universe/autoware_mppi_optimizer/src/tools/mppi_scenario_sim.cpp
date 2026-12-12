@@ -166,8 +166,9 @@ int run(const Options & args)
     steer.steering_tire_angle = ego.steer;
     auto objects = scene.objects(tick * dt);
     objects.header = ref.header;
-    const auto result =
-      solver.optimizeTrajectory(ref, odom, accel, steer, objects, scene.borders, {}, scene.limits);
+    const auto result = solver.optimizeTrajectory(
+      ref, odom, accel, steer, objects, scene.borders, {}, scene.limits, {}, false, std::nullopt,
+      {}, false, {}, {}, scene.predictions(objects, tick * dt));
     const auto & d = result.debug;
     metrics.times.push_back(d.timing.total_ms);
     reason = to_string(d.validation.reasons);
@@ -176,8 +177,10 @@ int run(const Options & args)
              : !d.validation.isValid()           ? "invalid"
                                                  : "accepted";
     metrics.reference.horizon(scene, p.vehicle, ref, tick * dt);
-    if (status == "accepted")
+    if (status == "accepted") {
       metrics.optimized.horizon(scene, p.vehicle, result.trajectory, tick * dt);
+      metrics.forecast.horizon(scene, p.vehicle, result.trajectory, tick * dt, true);
+    }
     for (size_t i = 0; i < ref.points.size(); ++i) {
       const auto & a = ref.points[i];
       const auto & b = result.trajectory.points.at(i);

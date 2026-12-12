@@ -116,9 +116,7 @@ void publish()
     auto objects = scene.objects(0);
     objects.header = state.header;
     tracked->publish(objects);
-    PredictedObjects empty;
-    empty.header = state.header;
-    predictions->publish(empty);
+    predictions->publish(scene.predictions(objects, 0));
     Candidates msg;
     auto & candidate = msg.candidate_trajectories.emplace_back();
     candidate.header = ref.header;

@@ -56,12 +56,85 @@ struct Object
   Pose initial;
   double length, width, speed;
   std::string id;
-  Pose at(double time) const
+  struct Knot
   {
-    auto p = initial;
-    p.x += speed * time * std::cos(p.yaw);
-    p.y += speed * time * std::sin(p.yaw);
-    return p;
+    double time, speed, lateral;
+  };
+  std::vector<Knot> knots;
+  std::string prediction;
+
+  explicit Object(const YAML::Node & item, size_t index)
+  : initial{number(item, "x", NAN), number(item, "y", NAN), number(item, "yaw_deg", 0) * M_PI / 180},
+    length(number(item, "length_m", 4.5)),
+    width(number(item, "width_m", 1.8)),
+    speed(number(item, "velocity_mps", 0)),
+    id(item["id"].as<std::string>("object_" + std::to_string(index))),
+    prediction(item["prediction"].as<std::string>("constant_velocity"))
+  {
+    keys(
+      item,
+      {"id", "x", "y", "yaw_deg", "length_m", "width_m", "velocity_mps", "motion", "prediction"});
+    if (length <= 0 || width <= 0) throw std::invalid_argument("Invalid obstacle size");
+    if (prediction != "scripted" && prediction != "constant_velocity" && prediction != "frozen")
+      throw std::invalid_argument("Unknown prediction model " + prediction);
+    const auto motion = item["motion"];
+    if (!motion) return;
+    keys(motion, {"type", "states"});
+    if (
+      motion["type"].as<std::string>() != "piecewise" || !motion["states"].IsSequence() ||
+      motion["states"].size() < 2 || item["velocity_mps"])
+      throw std::invalid_argument("Specify at least two piecewise states instead of velocity_mps");
+    for (const auto & k : motion["states"]) {
+      keys(k, {"time_s", "velocity_mps", "lateral_m"});
+      const Knot knot{
+        number(k, "time_s", NAN), number(k, "velocity_mps", NAN),
+        number(k, "lateral_m", knots.empty() ? 0 : knots.back().lateral)};
+      if (
+        (knots.empty() && (knot.time != 0 || knot.lateral != 0)) ||
+        (!knots.empty() && knot.time <= knots.back().time) || knot.speed < 0)
+        throw std::invalid_argument(
+          "Motion starts at zero time and offset and needs increasing times and nonnegative "
+          "speeds");
+      knots.push_back(knot);
+    }
+    speed = knots.front().speed;
+  }
+
+  // Integrate piecewise linear longitudinal speed exactly in the initial frame.
+  // Cubic lateral transitions have zero lateral velocity at the knots.
+  State state(double t) const
+  {
+    double x = 0, y = 0, vx = speed, vy = 0, start = 0;
+    for (size_t i = 1; i < knots.size() && t > start; ++i) {
+      const auto & a = knots[i - 1];
+      const auto & b = knots[i];
+      const double interval = b.time - a.time;
+      const double delta = std::min(t, b.time) - start;
+      const double u = delta / interval;
+      vx = a.speed + u * (b.speed - a.speed);
+      x += (a.speed + vx) * delta / 2;
+      y = a.lateral + (b.lateral - a.lateral) * u * u * (3 - 2 * u);
+      vy = (b.lateral - a.lateral) * 6 * u * (1 - u) / interval;
+      start += delta;
+    }
+    x += vx * (t - start);
+    const double c = std::cos(initial.yaw), s = std::sin(initial.yaw);
+    const double angle = knots.empty() ? 0 : std::atan2(vy, vx);
+    return {
+      {initial.x + c * x - s * y, initial.y + s * x + c * y, initial.yaw + angle},
+      knots.empty() ? speed : std::hypot(vx, vy)};
+  }
+
+  Pose at(double time) const { return state(time).pose; }
+
+  Pose forecast(double now, double ahead) const
+  {
+    if (prediction == "scripted") return at(now + ahead);
+    auto current = state(now);
+    const double d = prediction == "frozen" ? 0 : current.speed * ahead;
+    current.pose.x += d * std::cos(current.pose.yaw);
+    current.pose.y += d * std::sin(current.pose.yaw);
+    return current.pose;
   }
 };
 
@@ -195,13 +268,7 @@ struct Scene
     if (root["obstacles"] && !root["obstacles"].IsSequence())
       throw std::invalid_argument("Expected an obstacle list");
     for (const auto & item : root["obstacles"]) {
-      keys(item, {"id", "x", "y", "yaw_deg", "length_m", "width_m", "velocity_mps"});
-      Object o{
-        {number(item, "x", NAN), number(item, "y", NAN), number(item, "yaw_deg", 0) * M_PI / 180},
-        number(item, "length_m", 4.5),
-        number(item, "width_m", 1.8),
-        number(item, "velocity_mps", 0),
-        item["id"].as<std::string>("object_" + std::to_string(obstacles.size()))};
+      Object o(item, obstacles.size());
       if (
         o.id.empty() ||
         o.id.find_first_not_of(
@@ -210,13 +277,12 @@ struct Scene
         std::any_of(
           obstacles.begin(), obstacles.end(), [&](const auto & other) { return other.id == o.id; }))
         throw std::invalid_argument("Invalid or duplicate object id " + o.id);
-      if (o.length <= 0 || o.width <= 0) throw std::invalid_argument("Invalid obstacle size");
       obstacles.push_back(o);
     }
     if (root["pass_target"]) {
       pass_target = root["pass_target"].as<std::string>();
       if (std::none_of(obstacles.begin(), obstacles.end(), [&](const Object & o) {
-            return o.id == pass_target && o.speed == 0;
+            return o.id == pass_target && o.speed == 0 && o.knots.empty();
           }))
         throw std::invalid_argument("pass_target must name a stationary obstacle");
     }
@@ -227,6 +293,31 @@ struct Scene
     auto ref = path.horizon(s, speed, geometry.type == "stop", perturbation.count);
     perturbation.apply(ref, tick);
     return ref;
+  }
+
+  PredictedObjects predictions(const TrackedObjects & tracked, double time) const
+  {
+    PredictedObjects msg;
+    msg.header = tracked.header;
+    for (size_t i = 0; i < obstacles.size(); ++i) {
+      const auto & o = obstacles[i];
+      // Preserve the solver's tracked-object fallback as the default.
+      if (o.prediction == "constant_velocity") continue;
+      const auto & src = tracked.objects.at(i);
+      auto & obj = msg.objects.emplace_back();
+      obj.object_id = src.object_id;
+      obj.shape = src.shape;
+      obj.classification = src.classification;
+      obj.existence_probability = src.existence_probability;
+      obj.kinematics.initial_pose_with_covariance = src.kinematics.pose_with_covariance;
+      obj.kinematics.initial_twist_with_covariance = src.kinematics.twist_with_covariance;
+      auto & path = obj.kinematics.predicted_paths.emplace_back();
+      path.time_step = duration(1);
+      path.confidence = 1;
+      for (int step = 0; step <= detail::kMppiHorizon; ++step)
+        path.path.push_back(message(o.forecast(time, step * dt)));
+    }
+    return msg;
   }
 
   TrackedObjects objects(double time) const
@@ -240,8 +331,9 @@ struct Scene
       auto & cls = obj.classification.emplace_back();
       cls.label = autoware_perception_msgs::msg::ObjectClassification::CAR;
       cls.probability = 1;
-      obj.kinematics.pose_with_covariance.pose = message(o.at(time));
-      obj.kinematics.twist_with_covariance.twist.linear.x = o.speed;
+      const auto current = o.state(time);
+      obj.kinematics.pose_with_covariance.pose = message(current.pose);
+      obj.kinematics.twist_with_covariance.twist.linear.x = current.speed;
       obj.shape.type = autoware_perception_msgs::msg::Shape::BOUNDING_BOX;
       obj.shape.dimensions.x = o.length;
       obj.shape.dimensions.y = o.width;
