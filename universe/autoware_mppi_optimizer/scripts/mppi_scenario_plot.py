@@ -16,6 +16,7 @@
 """Render the actual plant trace and one optimization horizon without a display."""
 
 import argparse
+from collections import defaultdict
 import csv
 import math
 from pathlib import Path
@@ -24,10 +25,86 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Polygon
 
 
+def series(rows, field):
+    return [float(row[field]) for row in rows]
+
+
+def rectangle(x, y, yaw, length, width, offset=0.0):
+    c, s = math.cos(yaw), math.sin(yaw)
+    return [
+        (x + c * u - s * v, y + s * u + c * v)
+        for a, b in [(1, 1), (1, -1), (-1, -1), (-1, 1)]
+        for u, v in [(offset + a * length / 2, b * width / 2)]
+    ]
+
+
+def grouped(path):
+    frames = defaultdict(list)
+    with path.open() as stream:
+        for row in csv.DictReader(stream):
+            frames[int(row["tick"])].append(row)
+    return frames
+
+
+def animate(directory, plant):
+    """Render only executed states and their corresponding solver attempts."""
+    from matplotlib.animation import FFMpegWriter
+
+    import yaml
+
+    report = yaml.safe_load((directory / "summary.yaml").read_text())
+    frames = grouped(directory / "horizons.csv")
+    objects = grouped(directory / "objects.csv")
+    with (directory / "geometry.csv").open() as stream:
+        borders = [r for r in csv.DictReader(stream) if r["type"] == "border"]
+    fig = Figure(figsize=(12, 5))
+    xy, speed = fig.subplots(2, height_ratios=[2, 1])
+    fig.subplots_adjust(top=0.88, bottom=0.12, left=0.07, right=0.98, hspace=0.4)
+    times = series(plant, "t")
+    speed.plot(times, series(plant, "v"), color="seagreen")
+    cursor = speed.axvline(0, color="black", lw=1)
+    speed.set(xlabel="Executed time (s)", ylabel="Speed (m/s)", xlim=(0, max(1, times[-1])))
+    speed.grid(alpha=0.2)
+    writer = FFMpegWriter(fps=10, codec="libx264", extra_args=["-pix_fmt", "yuv420p"])
+    with writer.saving(fig, str(directory / "scenario.mp4"), dpi=120):
+        for tick, state in enumerate(plant):
+            xy.clear()
+            x, y, yaw = (float(state[k]) for k in ["x", "y", "yaw"])
+            for row in borders:
+                xy.plot([float(row["x"]), float(row["x1"])],
+                        [float(row["y"]), float(row["y1"])], color="0.4")
+            for row in objects[tick]:
+                box = rectangle(*(float(row[k]) for k in ("x", "y", "yaw", "length", "width")))
+                xy.add_patch(Polygon(box, color="firebrick", alpha=0.7))
+                xy.text(float(row["x"]), float(row["y"]) + 1.1, row["id"],
+                        ha="center", clip_on=True, fontsize=8)
+            frame = frames[tick]
+            status = frame[0]["status"] if frame else "finished"
+            if frame:
+                xy.plot(series(frame, "ref_x"), series(frame, "ref_y"), "--", label="Reference")
+                if status == "accepted":
+                    xy.plot(series(frame, "x"), series(frame, "y"), color="darkorange",
+                            label="MPPI horizon")
+            xy.plot(series(plant[:tick + 1], "x"), series(plant[:tick + 1], "y"),
+                    color="seagreen", label="Executed")
+            ego = rectangle(x, y, yaw, report["vehicle_length_m"], report["vehicle_width_m"],
+                            report["axle_offset_m"])
+            xy.add_patch(Polygon(ego, color="seagreen", alpha=0.8))
+            xy.set_aspect("equal", adjustable="box")
+            xy.set(xlim=(x - 16, x + 60), ylim=(y - 7, y + 7), ylabel="Map Y (m)")
+            xy.legend(loc="lower left", bbox_to_anchor=(0, 1), ncol=3, fontsize=8)
+            xy.grid(alpha=0.15)
+            cursor.set_xdata([times[tick]] * 2)
+            fig.suptitle(f"MPPI   /   {times[tick]:.1f} s   /   {status}   /   "
+                         f"{float(state['v']):.2f} m/s")
+            writer.grab_frame()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--tick", type=int, default=0)
+    parser.add_argument("--animate", action="store_true", help="Also write scenario.mp4 via ffmpeg")
     args = parser.parse_args()
     with (args.directory / "plant.csv").open() as stream:
         plant = list(csv.DictReader(stream))
@@ -36,8 +113,8 @@ def main():
     if not frame:
         parser.error("No horizon for the selected tick")
 
-    def series(rows, field):
-        return [float(row[field]) for row in rows]
+    if args.animate:
+        animate(args.directory, plant)
 
     single_frame = len(plant) <= 2
     fig = Figure(figsize=(12, 6 if single_frame else 9), layout="constrained")
@@ -71,19 +148,29 @@ def main():
             if row["type"] == "border":
                 xy.plot([x, float(row["x1"])], [y, float(row["y1"])], color="0.4")
                 continue
-            angle = float(row["yaw"])
-            c, s = math.cos(angle), math.sin(angle)
-            length, width = float(row["length"]), float(row["width"])
-            speed = float(row["v"])
-            x += args.tick * 0.1 * speed * c
-            y += args.tick * 0.1 * speed * s
-            corners = [
-                (x + c * u * length / 2 - s * v * width / 2, y + s * u * length / 2 + c * v * width / 2)
-                for u, v in [(1, 1), (1, -1), (-1, -1), (-1, 1)]
-            ]
-            xy.add_patch(Polygon(corners, color="tab:red", alpha=0.5))
-            horizon = 0.1 * len(frame) * speed
-            xy.plot([x, x + horizon * c], [y, y + horizon * s], ":", color="tab:red")
+    tracks = args.directory / "objects.csv"
+    if tracks.exists():
+        objects = grouped(tracks)
+        for row in objects[args.tick]:
+            box = rectangle(*(float(row[k]) for k in ("x", "y", "yaw", "length", "width")))
+            xy.add_patch(Polygon(box, color="tab:red", alpha=0.5))
+            trace = [r for k in range(args.tick, args.tick + len(frame) + 1)
+                     for r in objects.get(k, []) if r["id"] == row["id"]]
+            xy.plot(series(trace, "x"), series(trace, "y"), ":", color="tab:red")
+    else:
+        with (args.directory / "geometry.csv").open() as stream:
+            for row in csv.DictReader(stream):
+                if row["type"] == "border":
+                    continue
+                angle = float(row["yaw"])
+                vx = float(row["v"]) * math.cos(angle)
+                vy = float(row["v"]) * math.sin(angle)
+                x = float(row["x"]) + args.tick * 0.1 * vx
+                y = float(row["y"]) + args.tick * 0.1 * vy
+                box = rectangle(x, y, angle, float(row["length"]), float(row["width"]))
+                xy.add_patch(Polygon(box, color="tab:red", alpha=0.5))
+                horizon = 0.1 * len(frame)
+                xy.plot([x, x + horizon * vx], [y, y + horizon * vy], ":", color="tab:red")
     xy.set(xlabel="Map X (m)", ylabel="Map Y (m)", title=f"MPPI at tick {args.tick}")
     xy.set_aspect("equal", adjustable="datalim")
     extent = series(frame, "ref_x") + series(frame, "x") + series(plant, "x")
