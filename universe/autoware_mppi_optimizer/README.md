@@ -263,6 +263,10 @@ ros2 run autoware_mppi_optimizer mppi_offline_tuner.py -- \
 
 Adjust sliders, press **Retune** (or `r`). Overlay updates in place; metrics show max position/velocity error vs the reference.
 
+## Standalone scenario testing
+
+Use the [scenario guide](SCENARIOS.md) to run deterministic single frames, closed-loop simulations, parameter sweeps, and an isolated ROS 2 modifier without the ML planner.
+
 ## Review and test coverage
 
 [Feature requirements and implementation status](FEATURE_REQUIREMENTS_REVIEW.md) preserves the user's feedback, subsequent decisions, and remaining TBD items. [GPU performance review](GPU_PERFORMANCE_REVIEW.md) traces the current execution path and distinguishes static findings from measurements still needed.
