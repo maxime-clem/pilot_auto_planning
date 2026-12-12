@@ -90,8 +90,9 @@ public:
         x = u;
         if (g.type == "s_curve") {
           y = g.amplitude * (1 - std::cos(2 * M_PI * u / g.wavelength));
-        } else if (g.type == "lane_change") {
-          const double t = std::min(u / g.transition, 1.0);
+        } else if (g.type == "lane_change" || g.type == "bypass") {
+          const double t = g.type == "bypass" ? std::max(0.0, 1 - std::abs(1 - u / g.transition))
+                                              : std::min(u / g.transition, 1.0);
           y = g.amplitude * t * t * t * (10 + t * (-15 + 6 * t));
         } else if (g.type != "straight" && g.type != "stop") {
           throw std::invalid_argument("Unknown reference type " + g.type);

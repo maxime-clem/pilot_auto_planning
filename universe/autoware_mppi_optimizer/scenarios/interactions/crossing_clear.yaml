@@ -1,0 +1,6 @@
+# At the nominal arrival time (5 s), the crossing car is 10 m clear.
+duration_s: 6
+reference: {type: straight, velocity_mps: 5}
+obstacles:
+  - {id: crossing, x: 25, y: -10, yaw_deg: 90, velocity_mps: 4}
+evaluation: {min_clearance_m: 2, min_progress_m: 27, max_final_speed_mps: 6}

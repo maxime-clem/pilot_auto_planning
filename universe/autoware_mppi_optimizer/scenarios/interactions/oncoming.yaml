@@ -1,0 +1,8 @@
+duration_s: 8
+reference: {type: straight, velocity_mps: 6}
+road: {left_border_m: 5.25, right_border_m: -3.0}
+pass_target: parked
+obstacles:
+  - {id: parked, x: 28, y: -1.7}
+  - {id: oncoming, x: 65, y: 3, yaw_deg: 180, velocity_mps: 8}
+evaluation: {outcomes: [passed, yielded_and_passed], min_clearance_m: 0.1}

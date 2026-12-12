@@ -1,0 +1,7 @@
+duration_s: 8
+reference: {type: stop, length_m: 27, velocity_mps: 8}
+road: {left_border_m: 5.25, right_border_m: -1.75}
+obstacles:
+  - {id: parked, x: 35, y: 0}
+  - {id: adjacent_0, x: -4, y: 3.5, velocity_mps: 15}
+evaluation: {min_clearance_m: 0.1, min_progress_m: 22, max_final_speed_mps: 0.3}

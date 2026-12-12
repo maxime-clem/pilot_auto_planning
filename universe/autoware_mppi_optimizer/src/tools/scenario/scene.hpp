@@ -22,6 +22,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <initializer_list>
+#include <optional>
 #include <random>
 
 namespace autoware::mppi_optimizer::scenario
@@ -202,6 +203,8 @@ struct Scene
   State initial;
   std::vector<Object> obstacles;
   std::string pass_target;
+  std::optional<Path> bypass;
+  int begin_tick = 0, end_tick = std::numeric_limits<int>::max();
   std::vector<Segment> borders;
   FirstOrderDubinsMppiKinematicLimits limits;
 
@@ -209,7 +212,7 @@ struct Scene
   {
     keys(
       root, {"reference", "ego", "road", "obstacles", "optimizer", "duration_s", "evaluation",
-             "perturbation", "plant", "velocity_limit_mps", "pass_target"});
+             "perturbation", "plant", "velocity_limit_mps", "pass_target", "maneuver"});
     const auto ref = root["reference"];
     keys(
       ref, {"type", "length_m", "radius_m", "amplitude_m", "wavelength_m", "transition_m",
@@ -229,6 +232,21 @@ struct Scene
       const Path path(geometry);
       geometry.origin = path.at(0);
       geometry.length = path.length();
+    }
+    if (const auto maneuver = root["maneuver"]) {
+      keys(maneuver, {"offset_m", "center_m", "begin_tick", "end_tick"});
+      auto alternate = geometry;
+      alternate.type = "bypass";
+      alternate.amplitude = number(maneuver, "offset_m", NAN);
+      alternate.transition = number(maneuver, "center_m", NAN);
+      begin_tick = maneuver["begin_tick"].as<int>(0);
+      end_tick = maneuver["end_tick"].as<int>(end_tick);
+      if (
+        geometry.type != "straight" || begin_tick < 0 || end_tick <= begin_tick ||
+        2 * alternate.transition > geometry.length)
+        throw std::invalid_argument(
+          "Expected a bypass within a straight reference and valid ticks");
+      bypass.emplace(alternate);
     }
     speed = number(ref, "velocity_mps", 5);
     if (speed <= 0) throw std::invalid_argument("Reference speed must be positive");
@@ -290,7 +308,12 @@ struct Scene
 
   Trajectory reference(const Path & path, double s, int tick) const
   {
-    auto ref = path.horizon(s, speed, geometry.type == "stop", perturbation.count);
+    // Keep the scoring path fixed when a planner changes its intended maneuver.
+    const bool active = bypass && tick >= begin_tick && tick < end_tick;
+    const auto origin = path.at(s);
+    auto ref = active ? bypass->horizon(
+                          bypass->project(origin.x, origin.y).s, speed, false, perturbation.count)
+                      : path.horizon(s, speed, geometry.type == "stop", perturbation.count);
     perturbation.apply(ref, tick);
     return ref;
   }

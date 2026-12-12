@@ -1,0 +1,15 @@
+duration_s: 8
+reference: {type: straight, velocity_mps: 8, length_m: 180}
+road: {left_border_m: 1.75, right_border_m: -1.75}
+obstacles:
+  - id: lead
+    x: 25
+    y: 0
+    prediction: scripted
+    motion:
+      type: piecewise
+      states:
+        - {time_s: 0, velocity_mps: 8}
+        - {time_s: 1, velocity_mps: 8}
+        - {time_s: 4, velocity_mps: 0}
+evaluation: {min_clearance_m: 1, min_progress_m: 15, max_final_speed_mps: 0.5}

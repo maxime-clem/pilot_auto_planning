@@ -1,0 +1,9 @@
+# At lower speed a partial obstruction can produce a controlled stop.
+duration_s: 12
+reference: {type: straight, velocity_mps: 5, length_m: 160}
+road: {left_border_m: 5.25, right_border_m: -2.0}
+pass_target: parked
+obstacles:
+  - {id: parked, x: 35, y: -0.9}
+  - {id: adjacent, x: 1.35, y: 3.5, velocity_mps: 5}
+evaluation: {outcomes: [stopped, passed, yielded_and_passed], min_progress_m: 10, min_clearance_m: 0.2}

@@ -194,4 +194,23 @@ obstacles:
 )")),
     std::invalid_argument);
 }
+
+TEST(Scenario, BypassChangesOnlyTheSuppliedReferenceDuringSelectedTicks)
+{
+  Scene scene(YAML::Load(R"(
+reference: {type: straight, velocity_mps: 5}
+maneuver: {center_m: 20, offset_m: 3.5, begin_tick: 2, end_tick: 5}
+)"));
+  Path scoring_path(scene.geometry);
+  auto peak = [](const Trajectory & trajectory) {
+    double y = 0;
+    for (const auto & pt : trajectory.points) y = std::max(y, pt.pose.position.y);
+    return y;
+  };
+  EXPECT_DOUBLE_EQ(peak(scene.reference(scoring_path, 0, 1)), 0);
+  EXPECT_NEAR(peak(scene.reference(scoring_path, 0, 2)), 3.5, 0.01);
+  EXPECT_DOUBLE_EQ(peak(scene.reference(scoring_path, 0, 5)), 0);
+  EXPECT_DOUBLE_EQ(scoring_path.at(20).y, 0);
+  EXPECT_DOUBLE_EQ(scene.bypass->at(45).y, 0);
+}
 }  // namespace autoware::mppi_optimizer::scenario

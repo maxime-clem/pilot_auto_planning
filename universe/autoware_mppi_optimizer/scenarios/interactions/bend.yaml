@@ -1,0 +1,6 @@
+duration_s: 7
+reference: {type: arc, radius_m: 60, length_m: 90, velocity_mps: 5}
+obstacles:
+  - {id: parked, x: 28.77, y: 7.35, yaw_deg: 28.65}
+  - {id: crossing, x: 21, y: -6, yaw_deg: 90, velocity_mps: 3}
+evaluation: {min_progress_m: 32, min_clearance_m: 0.2}

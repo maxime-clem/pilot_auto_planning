@@ -1,0 +1,7 @@
+duration_s: 6
+reference: {type: straight, velocity_mps: 5}
+road: {left_border_m: 4.1, right_border_m: -1.4}
+obstacles:
+  - {id: passing, x: -8, y: 2.55, velocity_mps: 8}
+  - {id: lead, x: 21, y: 0, velocity_mps: 3}
+evaluation: {min_progress_m: 17, min_clearance_m: 0.25, min_border_m: 0.2}
