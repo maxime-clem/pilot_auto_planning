@@ -340,6 +340,11 @@ if(CUDA_AVAIL)
   add_executable(mppi_offline_retune
     src/tools/mppi_offline_retune.cpp
   )
+  find_package(yaml-cpp REQUIRED)
+  add_executable(mppi_scenario_sim src/tools/mppi_scenario_sim.cpp)
+  target_link_libraries(mppi_scenario_sim ${PROJECT_NAME} yaml-cpp ament_index_cpp::ament_index_cpp)
+  mppi_link_acados_runtime(mppi_scenario_sim)
+
   add_executable(mppi_open_loop_line_sim
     src/tools/mppi_open_loop_line_sim.cpp
   )
@@ -442,7 +447,6 @@ if(CUDA_AVAIL)
 
     if(MPPI_BUILD_PERFORMANCE_BENCHMARKS)
       find_package(rcutils REQUIRED)
-      find_package(yaml-cpp REQUIRED)
       find_package(nlohmann_json REQUIRED)
       find_package(Git QUIET)
       function(mppi_benchmark_revision source_dir output_variable)
@@ -638,7 +642,7 @@ if(CUDA_AVAIL)
     mppi_add_host_cases(test_distance_map "-DistanceMapGpuTest.*:DistanceMapResourceTest.*")
   endif()
 
-  install(TARGETS first_order_dubins_mppi mppi_offline_retune mppi_open_loop_line_sim
+  install(TARGETS first_order_dubins_mppi mppi_scenario_sim mppi_offline_retune mppi_open_loop_line_sim
     ARCHIVE DESTINATION lib
     LIBRARY DESTINATION lib
     RUNTIME DESTINATION lib/${PROJECT_NAME}
@@ -660,4 +664,4 @@ if(CUDA_AVAIL)
   ament_export_libraries(first_order_dubins_mppi)
   ament_export_dependencies(MPPI-Generic OpenGL glfw3)
 endif()
-ament_auto_package(INSTALL_TO_SHARE config)
+ament_auto_package(INSTALL_TO_SHARE config scenarios)

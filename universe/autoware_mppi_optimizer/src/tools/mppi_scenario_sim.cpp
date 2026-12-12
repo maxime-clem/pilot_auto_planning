@@ -1,0 +1,164 @@
+// Copyright 2026 TIER IV, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "scenario/parameters.hpp"
+#include "scenario/scene.hpp"
+
+#include <ament_index_cpp/get_package_share_directory.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+
+namespace autoware::mppi_optimizer::scenario
+{
+namespace fs = std::filesystem;
+
+struct Options
+{
+  std::string scenario, info, simulator;
+  fs::path output{"mppi_results"};
+  std::string params = ament_index_cpp::get_package_share_directory("autoware_mppi_optimizer") +
+                       "/config/mppi_optimizer.param.yaml";
+  Options(int argc, char ** argv)
+  {
+    for (int i = 1; i < argc; ++i) {
+      const std::string arg = argv[i];
+      if (i + 1 >= argc) throw std::invalid_argument("Missing value for " + arg);
+      const std::string value = argv[++i];
+      if (arg == "--scenario")
+        scenario = value;
+      else if (arg == "--out-dir")
+        output = value;
+      else if (arg == "--params-yaml")
+        params = value;
+      else if (arg == "--simulator-yaml")
+        simulator = value;
+      else if (arg == "--vehicle-info-yaml")
+        info = value;
+      else
+        throw std::invalid_argument("Unknown argument " + arg);
+    }
+    if (scenario.empty()) throw std::invalid_argument("Supply --scenario FILE");
+  }
+};
+
+std::vector<rclcpp::Parameter> overrides(const YAML::Node & map)
+{
+  std::vector<rclcpp::Parameter> values;
+  if (!map) return values;
+  if (!map.IsMap()) throw std::invalid_argument("Expected optimizer overrides");
+  for (const auto & item : map) {
+    const auto name = item.first.as<std::string>();
+    const auto key = "mppi_optimizer." + name;
+    const auto value = item.second.as<std::string>();
+    if (value == "true" || value == "false")
+      values.emplace_back(key, value == "true");
+    else if (
+      name == "max_iter" || name == "validation_interpolation_substeps" ||
+      name == "obstacle_costmap_time_step")
+      values.emplace_back(key, item.second.as<int>());
+    else
+      values.emplace_back(key, item.second.as<double>());
+  }
+  return values;
+}
+
+std::ofstream file(const fs::path & path)
+{
+  std::ofstream stream;
+  stream.exceptions(std::ios::badbit | std::ios::failbit);
+  stream.open(path);
+  stream << std::setprecision(15);
+  return stream;
+}
+
+int run(const Options & args)
+{
+  const auto root = YAML::LoadFile(args.scenario);
+  const Scene scene(root);
+  const Path path(scene.geometry);
+  auto p = loadParameters(args.params, args.info, args.simulator, overrides(root["optimizer"]));
+  // Keep the standalone run self-contained even if the plugin enables its CSV logger.
+  p.runtime.enable_debug_trajectory_log = false;
+  FirstOrderDubinsMppiInterface solver;
+  solver.setVehicleParams(p.vehicle);
+  solver.setCostParams(p.cost);
+  solver.setRuntimeOptions(p.runtime);
+  fs::create_directories(args.output);
+  auto horizons = file(args.output / "horizons.csv");
+  horizons << "tick,step,ref_x,ref_y,ref_v,x,y,v,status\n";
+  auto cycles = file(args.output / "cycles.csv");
+  cycles << "tick,t,x,y,yaw,v,accel,steer,status,reason,eligible,unsafe_fraction,ess,lambda,seed,"
+            "reset,ms\n";
+  const State ego = scene.initial;
+  const int tick = 0;
+  const auto projection = path.project(ego.pose.x, ego.pose.y);
+  auto ref = path.horizon(projection.s, scene.speed, scene.geometry.type == "stop");
+  ref.header.stamp = rclcpp::Time(1000000000LL + tick * 100000000LL);
+  Odometry odom;
+  odom.header = ref.header;
+  odom.pose.pose = message(ego.pose);
+  odom.twist.twist.linear.x = ego.speed;
+  geometry_msgs::msg::AccelWithCovarianceStamped accel;
+  accel.accel.accel.linear.x = ego.accel;
+  autoware_vehicle_msgs::msg::SteeringReport steer;
+  steer.steering_tire_angle = ego.steer;
+  auto objects = scene.objects(tick * dt);
+  objects.header = ref.header;
+  const auto result =
+    solver.optimizeTrajectory(ref, odom, accel, steer, objects, scene.borders, {}, scene.limits);
+  const auto & d = result.debug;
+  const std::string status = d.was_rejected                      ? "rejected"
+                             : result.optimized_point_count == 0 ? "skipped"
+                             : !d.validation.isValid()           ? "invalid"
+                                                                 : "accepted";
+  for (size_t i = 0; i < ref.points.size(); ++i) {
+    const auto & a = ref.points[i];
+    const auto & b = result.trajectory.points.at(i);
+    horizons << tick << ',' << i + 1 << ',' << a.pose.position.x << ',' << a.pose.position.y << ','
+             << a.longitudinal_velocity_mps << ',' << b.pose.position.x << ',' << b.pose.position.y
+             << ',' << b.longitudinal_velocity_mps << ',' << status << '\n';
+  }
+  const auto & ess = d.iteration_effective_sample_sizes;
+  cycles << tick << ',' << tick * dt << ',' << ego.pose.x << ',' << ego.pose.y << ','
+         << ego.pose.yaw << ',' << ego.speed << ',' << ego.accel << ',' << ego.steer << ','
+         << status << ',' << to_string(d.validation.reasons) << ',' << d.eligible_rollout_count
+         << ',' << d.unsafe_rollout_fraction << ',' << (ess.empty() ? 0 : ess.back()) << ','
+         << d.lambda_used << ',' << to_string(d.nominal_seed_source) << ','
+         << to_string(d.nominal_reset_reason) << ',' << d.timing.total_ms << '\n';
+  std::cout << status << " (" << to_string(d.validation.reasons) << ")\n";
+  return status == "accepted" ? 0 : 1;
+}
+}  // namespace autoware::mppi_optimizer::scenario
+
+int main(int argc, char ** argv)
+{
+  using namespace autoware::mppi_optimizer::scenario;
+  if (argc == 1 || std::string(argv[1]) == "--help") {
+    std::cout << "mppi_scenario_sim --scenario FILE [--out-dir DIR] [--params-yaml FILE] "
+                 "[--vehicle-info-yaml FILE --simulator-yaml FILE]\n";
+    return argc == 1 ? 2 : 0;
+  }
+  rclcpp::init(0, nullptr);
+  int code = 2;
+  try {
+    code = run(Options(argc, argv));
+  } catch (const std::exception & e) {
+    std::cerr << "Scenario error: " << e.what() << '\n';
+  }
+  rclcpp::shutdown();
+  return code;
+}
