@@ -8,3 +8,4 @@ perturbation:
   yaw_deg: 0.5
   velocity_mps: 0.15
   lateral_m: 0.02
+evaluation: {min_progress_m: 12, max_rms_lateral_m: 0.3}

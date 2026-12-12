@@ -2,3 +2,7 @@ duration_s: 4.0
 reference: {type: straight}
 ego: {y: 0.4}
 plant: {type: independent, steer_delay_s: 0.4, wheel_base: 2.8}
+
+# Synthetic tracking profile. Sweep this to 800000 to reproduce the package default.
+optimizer: {initial_steer_rate_coeff: 10.0}
+evaluation: {min_progress_m: 15, max_final_lateral_m: 0.35}

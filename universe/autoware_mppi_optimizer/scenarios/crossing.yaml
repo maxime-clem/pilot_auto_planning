@@ -1,3 +1,4 @@
 reference: {type: straight, velocity_mps: 4.0}
 obstacles:
   - {x: 24.0, y: -9.0, yaw_deg: 90, velocity_mps: 2.0}
+evaluation: {min_horizon_clearance_m: 0.1}

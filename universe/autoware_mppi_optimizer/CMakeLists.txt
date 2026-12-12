@@ -28,7 +28,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_scenario_reference test/test_scenario_reference.cpp)
   target_include_directories(test_scenario_reference PRIVATE src/tools)
   target_link_libraries(test_scenario_reference mppi_trajectory_utils)
-  set_tests_properties(test_scenario_reference PROPERTIES LABELS "cpu;unit" TIMEOUT 30)
+  set_tests_properties(test_scenario_reference PROPERTIES LABELS "cpu;unit;scenario" TIMEOUT 30)
 
   ament_add_gtest(test_path_tracking_geometry
     test/test_path_tracking_geometry.cpp
@@ -402,7 +402,7 @@ if(CUDA_AVAIL)
     target_link_libraries(test_scenario_metrics mppi_scenario_route yaml-cpp)
     set_tests_properties(test_scenario_metrics PROPERTIES LABELS "cpu;scenario" TIMEOUT 30)
 
-    foreach(scene straight blocked)
+    foreach(scene straight blocked recovery parked)
       add_test(NAME scenario_${scene} COMMAND mppi_scenario_sim
         --scenario ${CMAKE_CURRENT_SOURCE_DIR}/scenarios/${scene}.yaml
         --out-dir ${CMAKE_CURRENT_BINARY_DIR}/scenarios/${scene})

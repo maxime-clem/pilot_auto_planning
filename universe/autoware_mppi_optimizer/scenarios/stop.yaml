@@ -1,3 +1,5 @@
-duration_s: 5.0
+duration_s: 8.0
 reference: {type: stop, length_m: 20, velocity_mps: 5}
-optimizer: {min_optimization_length: 0.0}
+# Keep optimizing near the endpoint. Sweep the overspeed weight to 5000 for comparison.
+optimizer: {min_optimization_length: 0.0, spatial_overspeed_coeff: 1000000.0}
+evaluation: {max_final_speed_mps: 0.35, min_progress_m: 18.0}

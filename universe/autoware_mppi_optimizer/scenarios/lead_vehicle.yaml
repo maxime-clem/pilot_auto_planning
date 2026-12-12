@@ -1,0 +1,5 @@
+duration_s: 4.0
+reference: {type: straight, velocity_mps: 4.0}
+obstacles:
+  - {x: 26.0, y: 0.0, length_m: 4.5, width_m: 1.8, velocity_mps: 2.0}
+evaluation: {min_clearance_m: 2.0, min_horizon_clearance_m: 0.1}

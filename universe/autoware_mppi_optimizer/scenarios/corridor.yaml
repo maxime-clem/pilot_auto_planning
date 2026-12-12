@@ -1,0 +1,6 @@
+duration_s: 3.0
+reference: {type: straight, velocity_mps: 3.0}
+road: {left_border_m: 1.6, right_border_m: -1.6}
+ego: {y: -0.2}
+optimizer: {initial_steer_rate_coeff: 10.0, max_iter: 3}
+evaluation: {min_border_m: 0.25, min_horizon_border_m: 0.1}

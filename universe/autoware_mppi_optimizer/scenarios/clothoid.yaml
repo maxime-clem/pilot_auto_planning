@@ -1,0 +1,4 @@
+duration_s: 5.0
+reference: {type: clothoid, radius_m: 30, length_m: 90}
+optimizer: {initial_steer_rate_coeff: 10.0, max_iter: 3}
+evaluation: {min_progress_m: 20, max_rms_lateral_m: 0.3}

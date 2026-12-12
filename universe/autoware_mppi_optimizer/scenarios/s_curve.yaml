@@ -1,0 +1,4 @@
+duration_s: 8.0
+reference: {type: s_curve, amplitude_m: 1.0, wavelength_m: 55.0, velocity_mps: 4.0}
+optimizer: {initial_steer_rate_coeff: 10.0, max_iter: 3}
+evaluation: {min_progress_m: 25, max_rms_lateral_m: 0.4}

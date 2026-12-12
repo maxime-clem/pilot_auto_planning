@@ -1,0 +1,5 @@
+duration_s: 3.0
+reference: {type: straight, velocity_mps: 6}
+ego: {velocity_mps: 4}
+velocity_limit_mps: 3.0
+evaluation: {max_final_speed_mps: 3.2}

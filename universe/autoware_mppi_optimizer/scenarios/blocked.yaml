@@ -1,4 +1,4 @@
 reference: {type: straight, velocity_mps: 5}
 obstacles:
   - {x: 7.0, y: 0, width_m: 30}
-evaluation: {expected_status: rejected}
+evaluation: {expected_status: rejected, reason: "obstacle | no_eligible_rollouts"}

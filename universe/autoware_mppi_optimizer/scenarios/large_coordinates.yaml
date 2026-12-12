@@ -1,0 +1,4 @@
+duration_s: 1.0
+reference: {type: straight, x: 100000.125, y: -300000.25, yaw_deg: 63}
+optimizer: {max_iter: 3}
+evaluation: {min_progress_m: 4.0, max_rms_lateral_m: 0.05}

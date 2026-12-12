@@ -2,3 +2,6 @@ duration_s: 6.0
 reference: {type: straight, velocity_mps: 5.0}
 ego: {y: 0.5, yaw_deg: 1.0}
 evaluation: {min_progress_m: 20, max_final_lateral_m: 0.45}
+
+# Synthetic tracking profile. Sweep this to 800000 to reproduce the package default.
+optimizer: {initial_steer_rate_coeff: 10.0}

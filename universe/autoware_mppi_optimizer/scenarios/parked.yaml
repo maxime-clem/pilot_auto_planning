@@ -2,3 +2,4 @@ reference: {type: straight, velocity_mps: 4.0}
 road: {left_border_m: 3.5, right_border_m: -3.5}
 obstacles:
   - {x: 22.0, y: -1.9, length_m: 4.5, width_m: 1.8}
+evaluation: {min_horizon_clearance_m: 0.3, min_horizon_border_m: 0.1}
