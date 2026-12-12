@@ -39,11 +39,32 @@ def main():
     def series(rows, field):
         return [float(row[field]) for row in rows]
 
-    fig = Figure(figsize=(12, 9), layout="constrained")
-    xy, errors, motion, steering = fig.subplots(4, height_ratios=[2, 1, 1, 1])
+    single_frame = len(plant) <= 2
+    fig = Figure(figsize=(12, 6 if single_frame else 9), layout="constrained")
+    if single_frame:
+        xy, speed = fig.subplots(2, height_ratios=[2, 1])
+        times = [0.1 * step for step in series(frame, "step")]
+        speed.plot(times, series(frame, "ref_v"), "--", label="Reference")
+        speed.plot(times, series(frame, "v"), label="Output")
+        speed.set(xlabel="Time from ego state (s)", ylabel="Speed (m/s)")
+    else:
+        xy, errors, motion, steering = fig.subplots(4, height_ratios=[2, 1, 1, 1])
+        times = series(plant, "t")
+        for axis, field, label in [
+            (errors, "lateral_error", "Cross-track (m)"),
+            (errors, "heading_error", "Heading error (rad)"),
+            (motion, "v", "Speed (m/s)"),
+            (motion, "accel", "Acceleration (m/s²)"),
+            (steering, "steer", "Tire angle (rad)"),
+            (steering, "steer_cmd", "Command (rad)"),
+        ]:
+            axis.plot(times, series(plant, field), label=label)
+        steering.set_xlabel("Time (s)")
     xy.plot(series(frame, "ref_x"), series(frame, "ref_y"), "--", label="Reference")
     xy.plot(series(frame, "x"), series(frame, "y"), label="Output / " + frame[0]["status"])
-    xy.plot(series(plant, "x"), series(plant, "y"), label="Executed")
+    xy.plot(
+        series(plant, "x"), series(plant, "y"), marker="o" if single_frame else None, label="Executed"
+    )
     with (args.directory / "geometry.csv").open() as stream:
         for row in csv.DictReader(stream):
             x, y = float(row["x"]), float(row["y"])
@@ -67,20 +88,9 @@ def main():
     xy.set_aspect("equal", adjustable="datalim")
     extent = series(frame, "ref_x") + series(frame, "x") + series(plant, "x")
     xy.set_xlim(min(extent) - 3, max(extent) + 3)
-    times = series(plant, "t")
-    for axis, field, label in [
-        (errors, "lateral_error", "Cross-track (m)"),
-        (errors, "heading_error", "Heading error (rad)"),
-        (motion, "v", "Speed (m/s)"),
-        (motion, "accel", "Acceleration (m/s²)"),
-        (steering, "steer", "Tire angle (rad)"),
-        (steering, "steer_cmd", "Command (rad)"),
-    ]:
-        axis.plot(times, series(plant, field), label=label)
     for axis in fig.axes:
         axis.legend()
         axis.grid(alpha=0.25)
-    steering.set_xlabel("Time (s)")
     fig.savefig(args.directory / "scenario.png", dpi=140)
 
 
