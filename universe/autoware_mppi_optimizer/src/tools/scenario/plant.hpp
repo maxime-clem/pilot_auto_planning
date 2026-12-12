@@ -55,6 +55,8 @@ public:
     accel_ = queue("accel_delay_s", v.acc_time_delay, initial.accel);
   }
 
+  double wheelBase() const { return v_.wheel_base; }
+
   State advance(State state, const FirstOrderDubinsMppiAppliedPlantState & next)
   {
     if (!next.valid) throw std::invalid_argument("Missing accepted control");

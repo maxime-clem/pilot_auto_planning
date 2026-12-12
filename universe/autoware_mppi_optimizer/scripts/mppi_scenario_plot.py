@@ -17,9 +17,11 @@
 
 import argparse
 import csv
+import math
 from pathlib import Path
 
 from matplotlib.figure import Figure
+from matplotlib.patches import Polygon
 
 
 def main():
@@ -42,8 +44,29 @@ def main():
     xy.plot(series(frame, "ref_x"), series(frame, "ref_y"), "--", label="Reference")
     xy.plot(series(frame, "x"), series(frame, "y"), label="Output / " + frame[0]["status"])
     xy.plot(series(plant, "x"), series(plant, "y"), label="Executed")
+    with (args.directory / "geometry.csv").open() as stream:
+        for row in csv.DictReader(stream):
+            x, y = float(row["x"]), float(row["y"])
+            if row["type"] == "border":
+                xy.plot([x, float(row["x1"])], [y, float(row["y1"])], color="0.4")
+                continue
+            angle = float(row["yaw"])
+            c, s = math.cos(angle), math.sin(angle)
+            length, width = float(row["length"]), float(row["width"])
+            speed = float(row["v"])
+            x += args.tick * 0.1 * speed * c
+            y += args.tick * 0.1 * speed * s
+            corners = [
+                (x + c * u * length / 2 - s * v * width / 2, y + s * u * length / 2 + c * v * width / 2)
+                for u, v in [(1, 1), (1, -1), (-1, -1), (-1, 1)]
+            ]
+            xy.add_patch(Polygon(corners, color="tab:red", alpha=0.5))
+            horizon = 0.1 * len(frame) * speed
+            xy.plot([x, x + horizon * c], [y, y + horizon * s], ":", color="tab:red")
     xy.set(xlabel="Map X (m)", ylabel="Map Y (m)", title=f"MPPI at tick {args.tick}")
-    xy.axis("equal")
+    xy.set_aspect("equal", adjustable="datalim")
+    extent = series(frame, "ref_x") + series(frame, "x") + series(plant, "x")
+    xy.set_xlim(min(extent) - 3, max(extent) + 3)
     times = series(plant, "t")
     for axis, field, label in [
         (errors, "lateral_error", "Cross-track (m)"),

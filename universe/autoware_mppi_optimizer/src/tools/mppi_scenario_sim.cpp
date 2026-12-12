@@ -106,6 +106,13 @@ int run(const Options & args)
   solver.setCostParams(p.cost);
   solver.setRuntimeOptions(p.runtime);
   fs::create_directories(args.output);
+  auto geometry = file(args.output / "geometry.csv");
+  geometry << "type,x,y,yaw,v,length,width,x1,y1\n";
+  for (const auto & b : scene.borders)
+    geometry << "border," << b.x0 << ',' << b.y0 << ",,,,," << b.x1 << ',' << b.y1 << '\n';
+  for (const auto & o : scene.obstacles)
+    geometry << "object," << o.initial.x << ',' << o.initial.y << ',' << o.initial.yaw << ','
+             << o.speed << ',' << o.length << ',' << o.width << ",,\n";
   auto horizons = file(args.output / "horizons.csv");
   horizons << "tick,step,ref_x,ref_y,ref_v,x,y,v,status\n";
   auto cycles = file(args.output / "cycles.csv");
@@ -117,6 +124,8 @@ int run(const Options & args)
   Plant model(root["plant"], p.vehicle, ego);
   const auto start = path.project(ego.pose.x, ego.pose.y).s;
   Metrics metrics;
+  auto actual_vehicle = p.vehicle;
+  actual_vehicle.wheel_base = model.wheelBase();
   auto record = [&](int k, FirstOrderDubinsMppiControl cmd) {
     const auto position = path.project(ego.pose.x, ego.pose.y);
     const double yaw_error = std::remainder(ego.pose.yaw - path.at(position.s).yaw, 2 * M_PI);
@@ -124,7 +133,7 @@ int run(const Options & args)
                             ? scene.speed * std::sqrt(std::max(0.0, 1 - position.s / path.length()))
                             : scene.speed;
     metrics.observe(
-      scene, p.vehicle, ego, k * dt, position.lateral, yaw_error, position.s - start, target);
+      scene, actual_vehicle, ego, k * dt, position.lateral, yaw_error, position.s - start, target);
     plant << k * dt << ',' << ego.pose.x << ',' << ego.pose.y << ',' << ego.pose.yaw << ','
           << ego.speed << ',' << ego.accel << ',' << ego.steer << ',' << cmd.accel_cmd << ','
           << cmd.steer_cmd << ',' << position.lateral << ',' << yaw_error << ','
@@ -159,6 +168,9 @@ int run(const Options & args)
              : result.optimized_point_count == 0 ? "skipped"
              : !d.validation.isValid()           ? "invalid"
                                                  : "accepted";
+    metrics.reference.horizon(scene, p.vehicle, ref, tick * dt);
+    if (status == "accepted")
+      metrics.optimized.horizon(scene, p.vehicle, result.trajectory, tick * dt);
     for (size_t i = 0; i < ref.points.size(); ++i) {
       const auto & a = ref.points[i];
       const auto & b = result.trajectory.points.at(i);
@@ -184,11 +196,17 @@ int run(const Options & args)
     ego = model.advance(ego, next);
     record(tick + 1, next.applied_control);
   }
+  horizons.close();
+  cycles.close();
+  plant.close();
+  geometry.close();
   auto report = metrics.report(
     args.frame ? YAML::Node(YAML::NodeType::Undefined) : root["evaluation"], status, reason);
   report["iterations"] = p.cost.max_iter;
   report["seed"] = solver.performanceReport().seed;
-  file(args.output / "summary.yaml") << report << '\n';
+  auto summary = file(args.output / "summary.yaml");
+  summary << report << '\n';
+  summary.close();
   std::cout << report << "\n";
   return report["passed"].as<bool>() ? 0 : 1;
 }

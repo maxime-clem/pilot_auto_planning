@@ -31,14 +31,21 @@ obstacles: [{x: 0, y: 4, length_m: 4, width_m: 2, yaw_deg: 90}]
   v.ego_width = 2;
   Metrics metrics;
   metrics.observe(scene, v, scene.initial, 0, 0, 0, 0, 5);
-  EXPECT_NEAR(metrics.clearance, 1, 1e-8);
-  EXPECT_NEAR(metrics.border, 2, 1e-8);
+  EXPECT_NEAR(metrics.actual.clearance, 1, 1e-8);
+  EXPECT_NEAR(metrics.actual.border, 2, 1e-8);
   const auto eval = YAML::Load("min_clearance_m: 1.1");
   EXPECT_FALSE(metrics.report(eval, "accepted", "none")["passed"].as<bool>());
+  const Path path(scene.geometry);
+  auto ref = scene.reference(path, 0, 0);
+  scene.obstacles.front().initial = {10, 0, 0};
+  metrics.reference.horizon(scene, v, ref, 0);
+  EXPECT_DOUBLE_EQ(metrics.reference.clearance, 0);
+  EXPECT_NEAR(metrics.actual.clearance, 1, 1e-8);
+  scene.obstacles.front().initial = {0, 4, M_PI / 2};
   scene.initial.pose.y = 2;
   metrics.observe(scene, v, scene.initial, dt, 2, 0, 0, 5);
-  EXPECT_DOUBLE_EQ(metrics.clearance, 0);
-  EXPECT_DOUBLE_EQ(metrics.border, 0);
+  EXPECT_DOUBLE_EQ(metrics.actual.clearance, 0);
+  EXPECT_DOUBLE_EQ(metrics.actual.border, 0);
 }
 
 TEST(Scenario, MissingFieldsAndTyposFail)
