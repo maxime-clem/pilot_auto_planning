@@ -25,6 +25,11 @@ if(BUILD_TESTING)
   )
   set_tests_properties(test_cost_report_parser PROPERTIES LABELS "cost;unit" TIMEOUT 30)
 
+  ament_add_gtest(test_scenario_reference test/test_scenario_reference.cpp)
+  target_include_directories(test_scenario_reference PRIVATE src/tools)
+  target_link_libraries(test_scenario_reference mppi_trajectory_utils)
+  set_tests_properties(test_scenario_reference PROPERTIES LABELS "cpu;unit" TIMEOUT 30)
+
   ament_add_gtest(test_path_tracking_geometry
     test/test_path_tracking_geometry.cpp
   )

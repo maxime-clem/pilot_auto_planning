@@ -35,8 +35,9 @@
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_interface.hpp"
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_runtime_options.hpp"
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_vehicle_params.hpp"
-#include "autoware/mppi_optimizer/first_order_dubins_mppi_vehicle_params_ros.hpp"
 #include "autoware/mppi_optimizer/mppi_debug_trajectory_io.hpp"
+#include "scenario/parameters.hpp"
+#include "scenario/reference.hpp"
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -55,11 +56,9 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace
@@ -113,16 +112,6 @@ void printUsage(const char * argv0)
        "  --help\n";
 }
 
-std::string trim(const std::string & s)
-{
-  const auto start = s.find_first_not_of(" \t\r\n");
-  if (start == std::string::npos) {
-    return "";
-  }
-  const auto end = s.find_last_not_of(" \t\r\n");
-  return s.substr(start, end - start + 1);
-}
-
 float wrapPi(const float yaw)
 {
   float wrapped = yaw;
@@ -133,147 +122,6 @@ float wrapPi(const float yaw)
     wrapped += 2.0F * static_cast<float>(M_PI);
   }
   return wrapped;
-}
-
-std::optional<bool> parseBool(const std::string & value)
-{
-  if (value == "true" || value == "True" || value == "1") {
-    return true;
-  }
-  if (value == "false" || value == "False" || value == "0") {
-    return false;
-  }
-  return std::nullopt;
-}
-
-void loadParamsYaml(
-  const std::string & path, FirstOrderDubinsMppiCostParams & cost,
-  FirstOrderDubinsMppiRuntimeOptions & runtime)
-{
-  std::ifstream in(path);
-  if (!in) {
-    throw std::runtime_error("Failed to open params yaml: " + path);
-  }
-
-  std::unordered_map<std::string, float *> cost_fields = {
-    {"lambda", &cost.lambda},
-    {"lambda_min", &cost.lambda_min},
-    {"lambda_max", &cost.lambda_max},
-    {"target_ess_ratio", &cost.target_ess_ratio},
-    {"lambda_adaptation_gain", &cost.lambda_adaptation_gain},
-    {"unsafe_rollout_fraction_threshold", &cost.unsafe_rollout_fraction_threshold},
-    {"cost_normalization_percentile", &cost.cost_normalization_percentile},
-    {"spatial_overspeed_coeff", &cost.spatial_overspeed_coeff},
-    {"track_coeff", &cost.track_coeff},
-    {"track_terminal_scale", &cost.track_terminal_scale},
-    {"terminal_error_coeff", &cost.terminal_error_coeff},
-    {"terminal_heading_coeff", &cost.terminal_heading_coeff},
-    {"heading_coeff", &cost.heading_coeff},
-    {"lateral_distance_coeff", &cost.lateral_distance_coeff},
-    {"lateral_yaw_error_coeff", &cost.lateral_yaw_error_coeff},
-    {"remaining_distance_coeff", &cost.remaining_distance_coeff},
-    {"path_overshoot_coeff", &cost.path_overshoot_coeff},
-    {"track_center_coeff", &cost.track_center_coeff},
-    {"corner_buffer_coeff", &cost.corner_buffer_coeff},
-    {"corner_safe_margin", &cost.corner_safe_margin},
-    {"boundary_threshold", &cost.boundary_threshold},
-    {"lateral_boundary_soft_margin", &cost.lateral_boundary_soft_margin},
-    {"accel_cmd_coeff", &cost.accel_cmd_coeff},
-    {"steer_cmd_coeff", &cost.steer_cmd_coeff},
-    {"steer_rate_coeff", &cost.steer_rate_coeff},
-    {"accel_cmd_rate_coeff", &cost.accel_cmd_rate_coeff},
-    {"steer_cmd_rate_coeff", &cost.steer_cmd_rate_coeff},
-
-    {"initial_steer_rate_coeff", &cost.initial_steer_rate_coeff},
-    {"overlimit_coeff", &cost.overlimit_coeff},
-    {"accel_cmd_std_dev", &cost.accel_cmd_std_dev},
-    {"steer_cmd_std_dev", &cost.steer_cmd_std_dev},
-    {"accel_cmd_noise_exponent", &cost.accel_cmd_noise_exponent},
-    {"steer_cmd_noise_exponent", &cost.steer_cmd_noise_exponent},
-    {"nominal_curvature_min_chord_length_m", &cost.nominal_curvature_min_chord_length_m},
-    {"nominal_curvature_fit_window_m", &cost.nominal_curvature_fit_window_m},
-    {"lateral_acceleration_coeff", &cost.lateral_acceleration_coeff},
-    {"lateral_jerk_coeff", &cost.lateral_jerk_coeff},
-    {"longitudinal_jerk_coeff", &cost.longitudinal_jerk_coeff},
-    {"obstacle_collision_margin_lateral_static", &cost.obstacle_collision_margin_lateral_static},
-    {"obstacle_collision_margin_longitudinal_static",
-     &cost.obstacle_collision_margin_longitudinal_static},
-    {"obstacle_collision_margin_lateral_dynamic", &cost.obstacle_collision_margin_lateral_dynamic},
-    {"obstacle_collision_margin_longitudinal_dynamic",
-     &cost.obstacle_collision_margin_longitudinal_dynamic},
-    {"road_border_collision_margin", &cost.road_border_collision_margin},
-    {"obstacle_safe_margin_lateral_static", &cost.obstacle_safe_margin_lateral_static},
-    {"obstacle_safe_margin_longitudinal_static", &cost.obstacle_safe_margin_longitudinal_static},
-    {"obstacle_safe_margin_lateral_dynamic", &cost.obstacle_safe_margin_lateral_dynamic},
-    {"obstacle_safe_margin_longitudinal_dynamic", &cost.obstacle_safe_margin_longitudinal_dynamic},
-    {"road_border_safe_margin", &cost.road_border_safe_margin},
-    {"drivable_area_safe_margin", &cost.drivable_area_safe_margin},
-    {"drivable_area_barrier_weight", &cost.drivable_area_barrier_weight},
-    {"crash_contact_penalty", &cost.crash_contact_penalty},
-  };
-  std::unordered_map<std::string, float *> runtime_fields = {
-    {"dynamic_obstacle_horizon_s", &runtime.dynamic_obstacle_horizon_s},
-    {"steering_hold_reference_length_threshold_m",
-     &runtime.steering_hold_reference_length_threshold_m},
-    {"nominal_initial_steering_max_deviation_rad",
-     &runtime.nominal_initial_steering_max_deviation_rad},
-    {"last_control_warm_start_max_age_s", &runtime.last_control_warm_start_max_age_s},
-    {"last_control_warm_start_max_position_error_m",
-     &runtime.last_control_warm_start_max_position_error_m},
-    {"last_control_warm_start_max_yaw_error_rad",
-     &runtime.last_control_warm_start_max_yaw_error_rad},
-    {"last_control_warm_start_max_velocity_error_mps",
-     &runtime.last_control_warm_start_max_velocity_error_mps},
-    {"last_control_warm_start_max_reference_position_error_m",
-     &runtime.last_control_warm_start_max_reference_position_error_m},
-    {"last_control_warm_start_max_reference_yaw_error_rad",
-     &runtime.last_control_warm_start_max_reference_yaw_error_rad},
-    {"last_control_warm_start_max_reference_velocity_error_mps",
-     &runtime.last_control_warm_start_max_reference_velocity_error_mps},
-    {"last_control_warm_start_stop_enter_velocity_mps",
-     &runtime.last_control_warm_start_stop_enter_velocity_mps},
-    {"last_control_warm_start_stop_exit_velocity_mps",
-     &runtime.last_control_warm_start_stop_exit_velocity_mps},
-  };
-
-  std::string line;
-  while (std::getline(in, line)) {
-    line = trim(line);
-    if (line.empty() || line[0] == '#' || line.find(':') == std::string::npos) {
-      continue;
-    }
-    const auto colon = line.find(':');
-    const std::string key = trim(line.substr(0, colon));
-    std::string value = trim(line.substr(colon + 1));
-    if (!value.empty() && value.front() == '"' && value.back() == '"') {
-      value = value.substr(1, value.size() - 2);
-    }
-
-    if (const auto flag = parseBool(value)) {
-      if (key == "use_last_control_as_nominal") {
-        runtime.use_last_control_as_nominal = *flag;
-      } else if (key == "enable_input_delay_compensation") {
-        runtime.enable_input_delay_compensation = *flag;
-      } else if (key == "prevent_reverse_velocity") {
-        runtime.prevent_reverse_velocity = *flag;
-      }
-      continue;
-    }
-
-    const auto runtime_it = runtime_fields.find(key);
-    const auto cost_it = cost_fields.find(key);
-    if (runtime_it == runtime_fields.end() && cost_it == cost_fields.end()) {
-      continue;
-    }
-    try {
-      if (runtime_it != runtime_fields.end()) {
-        *runtime_it->second = std::stof(value);
-      } else {
-        *cost_it->second = std::stof(value);
-      }
-    } catch (const std::exception &) {
-    }
-  }
 }
 
 std::string defaultParamsYaml()
@@ -300,29 +148,6 @@ std::string defaultVehicleDescriptionYaml(const char * filename)
   } catch (const std::exception &) {
   }
   return "";
-}
-
-FirstOrderDubinsMppiVehicleParams loadVehicleParamsFromYaml(
-  const std::string & vehicle_info_yaml, const std::string & simulator_yaml)
-{
-  if (vehicle_info_yaml.empty() || simulator_yaml.empty()) {
-    throw std::runtime_error(
-      "Both --vehicle-info-yaml and --simulator-yaml are required to load actuator params");
-  }
-  if (!std::filesystem::is_regular_file(vehicle_info_yaml)) {
-    throw std::runtime_error("vehicle info yaml not found: " + vehicle_info_yaml);
-  }
-  if (!std::filesystem::is_regular_file(simulator_yaml)) {
-    throw std::runtime_error("simulator yaml not found: " + simulator_yaml);
-  }
-
-  rclcpp::NodeOptions options;
-  options.automatically_declare_parameters_from_overrides(true);
-  options.arguments(
-    {"--ros-args", "--params-file", vehicle_info_yaml, "--params-file", simulator_yaml});
-  auto node = rclcpp::Node::make_shared("mppi_open_loop_line_sim_params", options);
-  autoware::mppi_optimizer::declare_first_order_dubins_mppi_vehicle_dynamics_params(*node);
-  return autoware::mppi_optimizer::get_first_order_dubins_mppi_vehicle_params(*node);
 }
 
 void logVehicleParams(const FirstOrderDubinsMppiVehicleParams & vehicle)
@@ -388,9 +213,7 @@ Trajectory makeFixedStraightLinePath(
     point.pose.position.y = 0.0;
     point.pose.orientation = quaternionFromYaw(0.0);
     point.longitudinal_velocity_mps = speed;
-    const int nanos = static_cast<int>(std::lround(static_cast<double>(s / speed) * 1.0e9));
-    point.time_from_start.sec = nanos / 1000000000;
-    point.time_from_start.nanosec = static_cast<std::uint32_t>(nanos % 1000000000);
+    point.time_from_start = autoware::mppi_optimizer::scenario::duration(static_cast<int>(i));
     trajectory.points.push_back(point);
   }
   return trajectory;
@@ -419,9 +242,6 @@ TrajectoryPoint makeStraightPathPointAtArcLength(
   point.pose.position.y = 0.0;
   point.pose.orientation = quaternionFromYaw(0.0);
   point.longitudinal_velocity_mps = speed;
-  const int nanos = static_cast<int>(std::lround(static_cast<double>(s_clamped / speed) * 1.0e9));
-  point.time_from_start.sec = nanos / 1000000000;
-  point.time_from_start.nanosec = static_cast<std::uint32_t>(nanos % 1000000000);
   return point;
 }
 
@@ -443,6 +263,8 @@ Trajectory sliceReferenceHorizonFromArcLength(
   for (std::size_t k = 0; k < count; ++k) {
     const float s = std::max(0.0F, s_ego + static_cast<float>(k) * ds);
     trajectory.points.push_back(makeStraightPathPointAtArcLength(s, speed, s_max));
+    trajectory.points.back().time_from_start =
+      autoware::mppi_optimizer::scenario::duration(static_cast<int>(k));
   }
   return trajectory;
 }
@@ -468,14 +290,12 @@ void updatePlantFromResult(
   command = snap.applied_control;
 }
 
-Odometry makeOdometry(const SimPlantState & plant, const float sim_time_s)
+Odometry makeOdometry(const SimPlantState & plant, const int tick)
 {
   Odometry odometry;
   odometry.header.frame_id = "map";
   odometry.child_frame_id = "base_link";
-  odometry.header.stamp.sec = static_cast<int32_t>(sim_time_s);
-  odometry.header.stamp.nanosec =
-    static_cast<uint32_t>((sim_time_s - static_cast<float>(odometry.header.stamp.sec)) * 1.0E9F);
+  odometry.header.stamp = rclcpp::Time(1000000000LL + 100000000LL * tick);
   odometry.pose.pose.position.x = plant.x;
   odometry.pose.pose.position.y = plant.y;
   odometry.pose.pose.orientation = quaternionFromYaw(plant.yaw);
@@ -634,59 +454,23 @@ int run(int argc, char ** argv)
     goal_x = speed * duration_s + static_cast<float>(kHorizon) * speed * kDt;
   }
 
-  FirstOrderDubinsMppiCostParams cost_params;
-  FirstOrderDubinsMppiRuntimeOptions runtime;
-  runtime.ignore_obstacles = true;
-  runtime.ignore_road_borders = true;
-  runtime.ignore_drivable_area = true;
-  runtime.force_cold_start_each_step = false;
-  runtime.skip_if_invalid = false;
-  runtime.min_optimization_length = 0.0F;
-  runtime.use_last_control_as_nominal = true;
-  runtime.prevent_reverse_velocity = true;
-  runtime.enable_input_delay_compensation = false;
+  auto [cost_params, runtime, vehicle] = autoware::mppi_optimizer::scenario::loadParameters(
+    params_yaml, vehicle_info_yaml, simulator_yaml);
   runtime.enable_debug_trajectory_log = false;
-
-  if (!params_yaml.empty()) {
-    loadParamsYaml(params_yaml, cost_params, runtime);
-    std::cerr << "Loaded params from " << params_yaml << "\n";
-  } else {
-    std::cerr << "WARNING: no params yaml found; using compiled cost defaults\n";
-  }
-  runtime.skip_if_invalid = false;
-  runtime.ignore_obstacles = true;
-  runtime.ignore_road_borders = true;
-  runtime.ignore_drivable_area = true;
-  runtime.enable_debug_trajectory_log = false;
-  if (no_delay) {
-    runtime.enable_input_delay_compensation = false;
-  }
-
-  FirstOrderDubinsMppiVehicleParams vehicle;
-  if (!simulator_yaml.empty() && !vehicle_info_yaml.empty()) {
-    vehicle = loadVehicleParamsFromYaml(vehicle_info_yaml, simulator_yaml);
-    std::cerr << "Loaded actuator params via get_first_order_dubins_mppi_vehicle_params\n"
-              << "  vehicle_info: " << vehicle_info_yaml << "\n"
-              << "  simulator: " << simulator_yaml << "\n";
-    logVehicleParams(vehicle);
-  } else {
-    std::cerr << "WARNING: no vehicle/simulator yaml found; using compiled actuator defaults\n";
+  if (simulator_yaml.empty()) {
+    // Preserve this tool's historical fallback.
     vehicle.wheel_base = 4.76F;
     vehicle.ego_length = 5.0F;
     vehicle.ego_width = 1.9F;
     vehicle.ego_axle_to_box_center = 1.5F;
     vehicle.max_steer_angle = 0.7F;
-    vehicle.acc_time_constant = 0.1F;
-    vehicle.steer_time_constant = 0.27F;
-    vehicle.steer_rate_lim = 5.0F;
-    vehicle.vel_rate_lim = 7.0F;
-    vehicle.acc_time_delay = 0.1F;
-    vehicle.steer_time_delay = 0.24F;
   }
   if (no_delay) {
+    runtime.enable_input_delay_compensation = false;
     vehicle.acc_time_delay = 0.0F;
     vehicle.steer_time_delay = 0.0F;
   }
+  logVehicleParams(vehicle);
 
   FirstOrderDubinsMppiInterface mppi;
   mppi.setVehicleParams(vehicle);
@@ -721,12 +505,11 @@ int run(int argc, char ** argv)
   std::cerr << "  fixed reference: " << fixed_reference.points.size() << " points, ds=" << ref_ds
             << " m; horizon anchored at ego arc length each step\n";
   for (int step = 0; step < steps; ++step) {
-    const float sim_t = static_cast<float>(step) * kDt;
     const float s_ego = egoArcLengthOnPath(plant);
     const auto reference =
       sliceReferenceHorizonFromArcLength(fixed_reference, s_ego, ref_ds, reference_points, speed);
     const auto result = mppi.optimizeTrajectory(
-      reference, makeOdometry(plant, sim_t), makeAccel(plant), makeSteering(plant), objects, {}, {},
+      reference, makeOdometry(plant, step), makeAccel(plant), makeSteering(plant), objects, {}, {},
       limits);
     if (step == 0) {
       if (!autoware::mppi_optimizer::writeMppiDebugOptimalHorizonCsv(
