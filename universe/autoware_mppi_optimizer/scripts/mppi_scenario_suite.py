@@ -33,6 +33,56 @@ def sweep(value):
     return key.split("."), [yaml.safe_load(n) for n in numbers.split(",")]
 
 
+def heatmaps(directory, rows, axes, sweeps):
+    """One matrix per input and fixed combination of other sweep parameters."""
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Patch
+    from matplotlib.patches import Rectangle
+
+    palette = {
+        "passed": "#70ccac",
+        "completed": "#a6dba0",
+        "yielded_and_passed": "#76b7e5",
+        "stopped": "#fdd481",
+        "rejected": "#d8b4ef",
+        "timeout": "#bdcbd4",
+        "collision": "#ff7d78",
+        "skipped": "#c5b6a8",
+        "invalid": "#fa9e75",
+        "mixed": "#e6e7ed",
+        "error": "#bbbbbb",
+    }
+    x, y = axes
+    groups = {}
+    for row in rows:
+        key = tuple((k, row[k]) for k in ["scenario", *sweeps] if k not in axes)
+        groups.setdefault(key, {}).setdefault((row[x], row[y]), []).append(row)
+    for index, (key, cells) in enumerate(groups.items()):
+        xs, ys = sweeps[x], sweeps[y]
+        fig = Figure(figsize=(max(8, len(xs) * 1.1), max(4, len(ys) * 0.7 + 2.3)),
+                     layout="constrained")
+        ax = fig.subplots()
+        ax.set(xlim=(0, len(xs)), ylim=(0, len(ys)), xlabel=x, ylabel=y)
+        ax.set_xticks([i + 0.5 for i in range(len(xs))], xs)
+        ax.set_yticks([j + 0.5 for j in range(len(ys))], ys)
+        ax.tick_params(length=0)
+        used = set()
+        for (a, b), trials in cells.items():
+            outcomes = {r.get("outcome", "error") for r in trials}
+            outcome = next(iter(outcomes)) if len(outcomes) == 1 else "mixed"
+            used.add(outcome)
+            i, j = xs.index(a), ys.index(b)
+            ax.add_patch(Rectangle((i, j), 1, 1, facecolor=palette[outcome], ec="white", lw=2))
+            passed = sum(r["passed"] for r in trials)
+            ax.text(i + 0.5, j + 0.5, f"{passed}/{len(trials)}", ha="center", va="center")
+        title = "   ·   ".join(f"{k} = {v}" for k, v in key)
+        ax.set_title(f"{title}\nChecks passed / trials", pad=14)
+        handles = [Patch(color=palette[k], label=k.replace("_", " ")) for k in sorted(used)]
+        ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.22),
+                  ncol=min(4, len(used)), frameon=False)
+        fig.savefig(directory / f"outcomes_{index:03d}.png", dpi=140)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenarios", type=Path, nargs="+")
@@ -41,7 +91,13 @@ def main():
     parser.add_argument("--repeat", type=int, default=1)
     for key in ["params-yaml", "simulator-yaml", "vehicle-info-yaml"]:
         parser.add_argument("--" + key, type=Path)
+    parser.add_argument("--heatmap", nargs=2, metavar=("X", "Y"), help="Two swept fields")
     args = parser.parse_args()
+    sweeps = {".".join(path): values for path, values in args.sweep}
+    if len(sweeps) != len(args.sweep):
+        parser.error("Duplicate sweep field")
+    if args.heatmap and (len(set(args.heatmap)) != 2 or not set(args.heatmap) <= sweeps.keys()):
+        parser.error("--heatmap needs two different --sweep fields")
     if args.repeat < 1:
         parser.error("--repeat must be positive")
     pkg = "autoware_mppi_optimizer"
@@ -60,7 +116,7 @@ def main():
                 node = trial
                 for key in keys[:-1]:
                     node = node[int(key)] if isinstance(node, list) else node.setdefault(key, {})
-                node[keys[-1]] = value
+                node[int(keys[-1]) if isinstance(node, list) else keys[-1]] = value
                 fields[".".join(keys)] = value
             for repeat in range(args.repeat):
                 folder = args.out_dir / f"{len(rows):04d}_{source.stem}"
@@ -77,12 +133,20 @@ def main():
                 summary = folder / "summary.yaml"
                 result = yaml.safe_load(summary.read_text()) if summary.exists() else {}
                 passed = run.returncode == 0 and result.get("passed") is True
-                print(folder, "PASS" if passed else "FAIL")
-                rows.append(dict(result, **fields, trial=folder.name, repeat=repeat, passed=passed))
+                print(folder, "PASS" if passed else "FAIL", result.get("outcome", "error"), flush=True)
+                for name, distances in result.pop("objects", {}).items():
+                    for metric, distance in distances.items():
+                        result[f"objects.{name}.{metric}"] = distance
+                rows.append(dict(result, **fields, scenario=source.stem, trial=folder.name,
+                                 repeat=repeat, passed=passed, exit_code=run.returncode))
     with (args.out_dir / "comparison.csv").open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=sorted(set().union(*rows)))
         writer.writeheader()
         writer.writerows(rows)
+    if args.heatmap:
+        heatmaps(args.out_dir, rows, args.heatmap, sweeps)
+    if any(row["exit_code"] not in (0, 1) or "outcome" not in row for row in rows):
+        return 2
     return 0 if all(row["passed"] for row in rows) else 1
 
 
