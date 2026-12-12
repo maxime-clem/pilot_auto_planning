@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "scenario/metrics.hpp"
+#include "scenario/plant.hpp"
 
 #include <gtest/gtest.h>
 
@@ -60,5 +61,21 @@ perturbation: {seed: 7, lateral_m: 0.05, jump_tick: 5, jump_m: -0.3, points: 40}
   EXPECT_EQ(a, scene.reference(path, 0, 4));
   EXPECT_NE(a, b);
   for (const auto & p : b.points) EXPECT_NEAR(p.pose.position.y, -0.3, 0.050001);
+}
+TEST(Scenario, IndependentDelayDoesNotUsePredictedState)
+{
+  State ego{{0, 0, 0}, 2.0, 0, 0};
+  Plant model(YAML::Load("{type: independent, steer_delay_s: 0.1}"), {}, ego);
+  FirstOrderDubinsMppiAppliedPlantState next;
+  next.x = 100;
+  next.applied_control.steer_cmd = 0.2F;
+  EXPECT_THROW(model.advance(ego, next), std::invalid_argument);
+  next.valid = true;
+  ego = model.advance(ego, next);
+  EXPECT_NEAR(ego.pose.x, 0.2, 1e-8);
+  EXPECT_DOUBLE_EQ(ego.steer, 0);
+  ego = model.advance(ego, next);
+  EXPECT_GT(ego.steer, 0);
+  EXPECT_GT(ego.pose.y, 0);
 }
 }  // namespace autoware::mppi_optimizer::scenario

@@ -47,11 +47,14 @@ struct Projection
   double s{}, lateral{};
 };
 
+std::vector<Pose> centerline(const std::string & filename, const std::vector<int64_t> & ids);
+
 struct Geometry
 {
   std::string type{"straight"};
   double length{150}, radius{40}, amplitude{2}, wavelength{50}, transition{35};
   Pose origin;
+  std::vector<Pose> center;
 };
 
 // Use arc length even for references defined as a graph y(x).
@@ -60,6 +63,11 @@ class Path
 public:
   explicit Path(const Geometry & g)
   {
+    if (g.type == "lanelet") {
+      for (const auto & p : g.center) append(p);
+      finish();
+      return;
+    }
     if (!(g.length > 0 && g.length <= 10000 && g.radius > 0 && g.wavelength > 0 &&
           g.transition > 0)) {
       throw std::invalid_argument("Invalid path length, radius, wavelength or transition");

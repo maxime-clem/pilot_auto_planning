@@ -14,6 +14,7 @@
 
 #include "scenario/metrics.hpp"
 #include "scenario/parameters.hpp"
+#include "scenario/plant.hpp"
 
 #include <ament_index_cpp/get_package_share_directory.hpp>
 
@@ -113,6 +114,7 @@ int run(const Options & args)
   auto plant = file(args.output / "plant.csv");
   plant << "t,x,y,yaw,v,accel,steer,accel_cmd,steer_cmd,lateral_error,heading_error,progress\n";
   State ego = scene.initial;
+  Plant model(root["plant"], p.vehicle, ego);
   const auto start = path.project(ego.pose.x, ego.pose.y).s;
   Metrics metrics;
   auto record = [&](int k, FirstOrderDubinsMppiControl cmd) {
@@ -179,7 +181,7 @@ int run(const Options & args)
       break;
     }
     const auto & next = d.applied_plant;
-    ego = {{next.x, next.y, next.yaw}, next.velocity, next.acceleration, next.steering};
+    ego = model.advance(ego, next);
     record(tick + 1, next.applied_control);
   }
   auto report = metrics.report(

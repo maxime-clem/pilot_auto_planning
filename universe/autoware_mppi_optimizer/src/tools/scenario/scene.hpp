@@ -134,11 +134,11 @@ struct Scene
   {
     keys(
       root, {"reference", "ego", "road", "obstacles", "optimizer", "duration_s", "evaluation",
-             "perturbation", "velocity_limit_mps"});
+             "perturbation", "plant", "velocity_limit_mps"});
     const auto ref = root["reference"];
     keys(
       ref, {"type", "length_m", "radius_m", "amplitude_m", "wavelength_m", "transition_m",
-            "velocity_mps", "x", "y", "yaw_deg"});
+            "velocity_mps", "x", "y", "yaw_deg", "map", "lanelet_ids"});
     if (!ref) throw std::invalid_argument("Missing reference");
     geometry.type = ref["type"].as<std::string>();
     geometry.length = number(ref, "length_m", 150);
@@ -148,6 +148,13 @@ struct Scene
     geometry.transition = number(ref, "transition_m", 35);
     geometry.origin = {
       number(ref, "x", 0), number(ref, "y", 0), number(ref, "yaw_deg", 0) * M_PI / 180};
+    if (geometry.type == "lanelet") {
+      geometry.center =
+        centerline(ref["map"].as<std::string>(), ref["lanelet_ids"].as<std::vector<int64_t>>());
+      const Path path(geometry);
+      geometry.origin = path.at(0);
+      geometry.length = path.length();
+    }
     speed = number(ref, "velocity_mps", 5);
     if (speed <= 0) throw std::invalid_argument("Reference speed must be positive");
     const auto ego = root["ego"];
@@ -158,6 +165,7 @@ struct Scene
       number(ego, "velocity_mps", speed),
       number(ego, "acceleration_mps2", 0),
       number(ego, "steering_rad", 0)};
+    initial.pose.z = geometry.origin.z;
     if (root["velocity_limit_mps"]) {
       limits.max_velocity = number(root, "velocity_limit_mps", 0);
       if (*limits.max_velocity < 0) throw std::invalid_argument("Negative velocity limit");

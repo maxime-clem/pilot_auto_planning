@@ -341,12 +341,14 @@ if(CUDA_AVAIL)
     src/tools/mppi_offline_retune.cpp
   )
   find_package(yaml-cpp REQUIRED)
+  add_library(mppi_scenario_route STATIC src/tools/scenario/route.cpp)
+  target_link_libraries(mppi_scenario_route mppi_trajectory_utils)
   ament_auto_add_executable(mppi_scenario_publisher src/tools/mppi_scenario_publisher.cpp)
-  target_link_libraries(mppi_scenario_publisher yaml-cpp)
+  target_link_libraries(mppi_scenario_publisher mppi_scenario_route yaml-cpp)
   mppi_link_acados_runtime(mppi_scenario_publisher)
 
   add_executable(mppi_scenario_sim src/tools/mppi_scenario_sim.cpp)
-  target_link_libraries(mppi_scenario_sim ${PROJECT_NAME} ${CUDA_LIBRARIES} yaml-cpp ament_index_cpp::ament_index_cpp)
+  target_link_libraries(mppi_scenario_sim mppi_scenario_route ${PROJECT_NAME} ${CUDA_LIBRARIES} yaml-cpp ament_index_cpp::ament_index_cpp)
   mppi_link_acados_runtime(mppi_scenario_sim)
 
   add_executable(mppi_open_loop_line_sim
@@ -397,7 +399,7 @@ if(CUDA_AVAIL)
   if(BUILD_TESTING)
     ament_add_gtest(test_scenario_metrics test/test_scenario_metrics.cpp)
     target_include_directories(test_scenario_metrics PRIVATE src/tools)
-    target_link_libraries(test_scenario_metrics mppi_trajectory_utils yaml-cpp)
+    target_link_libraries(test_scenario_metrics mppi_scenario_route yaml-cpp)
     set_tests_properties(test_scenario_metrics PROPERTIES LABELS "cpu;scenario" TIMEOUT 30)
 
     foreach(scene straight blocked)

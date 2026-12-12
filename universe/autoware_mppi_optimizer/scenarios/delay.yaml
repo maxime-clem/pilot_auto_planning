@@ -1,0 +1,4 @@
+duration_s: 4.0
+reference: {type: straight}
+ego: {y: 0.4}
+plant: {type: independent, steer_delay_s: 0.4, wheel_base: 2.8}
