@@ -3,6 +3,8 @@
 The standalone simulator calls `FirstOrderDubinsMppiInterface::optimizeTrajectory` directly.
 It uses ROS messages and the actual CUDA solver. It needs no live topics, map server or planner.
 The separate ROS launch exercises the modifier, route selection and plugin application.
+For adjacent traffic, cut-ins, braking, prediction errors and replay videos, see the
+[moving-object experiments](MOVING_OBJECTS.md).
 
 ## Quick start
 
@@ -25,7 +27,7 @@ colcon test --packages-select "$pkg" --ctest-args -L scenario --output-on-failur
 In this workspace, `./docker/dev/aw run COMMAND ...` runs a command in the sourced development
 container. The wrapper's `aw build` command appends `-DBUILD_TESTING=OFF`.
 Use `aw run` with colcon to enable the tests. Build and run in the same overlay.
-For example, run all installed scenarios in a container with a built workspace as follows.
+For example, run the top-level smoke scenarios in a container with a built workspace as follows.
 If you used a separate overlay, source its setup file inside the command first.
 
 ```bash
@@ -81,8 +83,9 @@ evaluation: {min_progress_m: 5, max_rms_lateral_m: 0.7, require_collision_free: 
 - `road.left_border_m` and `right_border_m` are constant world y coordinates. Use
   `road.segments: [[x0, y0, x1, y1], ...]` for arbitrary line segments.
 - Each obstacle is a tracked rectangular car. Supply its center `x`, `y`, optional
-  `length_m`, `width_m`, `yaw_deg` and `velocity_mps`. The center advances along its fixed
-  heading. The solver uses its constant-velocity fallback, without supplied prediction paths.
+  `length_m`, `width_m`, `yaw_deg` and `velocity_mps`. By default the center advances along its
+  fixed heading and the solver uses its constant-velocity fallback. Optional `motion` and
+  `prediction` fields specify separate scripted motion and forecasts.
 - `--params-yaml` selects a ROS parameter file under `/**.ros__parameters.mppi_optimizer`.
   The package YAML is the default. The scenario's `optimizer` mapping overrides numeric and
   boolean solver settings. Plugin activation, object selection and output selection are outside
@@ -116,12 +119,14 @@ parameter files when replaying a trial. Compare behavior with tolerances across 
 | `cycles.csv` | Pre-step state, acceptance, validation reasons, eligible count, unsafe fraction, final ESS, lambda, seed source, reset reason and optimizer timing |
 | `horizons.csv` | Supplied reference and returned output per cycle. Rejection can return fallback geometry. |
 | `geometry.csv` | Road segments and obstacle initial poses, dimensions and velocities used by the plotter |
+| `objects.csv` | Actual obstacle poses and dimensions at each recorded plant tick |
 | `plant.csv` | Initial state followed by executed states with the commands that produced them, errors and progress |
 | `summary.yaml` | Outcome, failed checks, aggregate tracking, comfort, sampled clearances, seed and timing |
 | `scenario.png` | Headless plot of horizon speeds for a single frame or tracking and controls for a closed loop |
 
 A rejected, skipped or invalid result ends the simulation immediately without executing
-a fallback. The default expected status is `accepted`. Use `evaluation.expected_status`
+a fallback. An opt-in stationary hold can wait for the first accepted command.
+The default expected status is `accepted`. Use `evaluation.expected_status`
 and optionally `reason` to test a specific failure. Status refers to the last attempted cycle.
 Optional checks include `min_progress_m`, `max_rms_lateral_m`, `max_final_lateral_m`,
 `max_jerk_mps3` (longitudinal), `min_clearance_m`, `min_border_m` and `max_overspeed_mps`.

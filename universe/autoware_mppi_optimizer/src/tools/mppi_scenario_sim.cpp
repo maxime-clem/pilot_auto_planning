@@ -189,6 +189,7 @@ int run(const Options & args)
                << b.pose.position.y << ',' << b.longitudinal_velocity_mps << ',' << status << '\n';
     }
     const auto & ess = d.iteration_effective_sample_sizes;
+    metrics.attempt(status == "rejected");
     metrics.min_eligible = std::min(metrics.min_eligible, d.eligible_rollout_count);
     if (!ess.empty()) metrics.min_ess = std::min(metrics.min_ess, static_cast<double>(ess.back()));
     cycles << tick << ',' << tick * dt << ',' << ego.pose.x << ',' << ego.pose.y << ','
@@ -199,6 +200,15 @@ int run(const Options & args)
            << to_string(d.nominal_reset_reason) << ',' << d.timing.total_ms << '\n';
     if (status == "accepted" && !d.applied_plant.valid)
       throw std::runtime_error("Missing plant snapshot");
+    // An initially parked vehicle can remain held while traffic clears.
+    // After any accepted command, a rejection must terminate the run.
+    if (
+      scene.hold_stopped && !args.frame && status == "rejected" &&
+      metrics.held_steps == static_cast<size_t>(tick)) {
+      ++metrics.held_steps;
+      record(tick + 1, {});
+      continue;
+    }
     if (status != "accepted") {
       std::cerr << "Stopped at tick " << tick << ": " << status << " ("
                 << to_string(d.validation.reasons) << ")\n";

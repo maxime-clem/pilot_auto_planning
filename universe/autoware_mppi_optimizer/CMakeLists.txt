@@ -402,11 +402,17 @@ if(CUDA_AVAIL)
     target_link_libraries(test_scenario_metrics mppi_scenario_route yaml-cpp)
     set_tests_properties(test_scenario_metrics PROPERTIES LABELS "cpu;scenario" TIMEOUT 30)
 
-    foreach(scene straight blocked recovery parked)
-      add_test(NAME scenario_${scene} COMMAND mppi_scenario_sim
+    foreach(scene straight blocked recovery parked
+        interactions/shoulder interactions/yield interactions/cut_in interactions/crossing_clear
+        traffic/a8_stream)
+      string(REPLACE "/" "_" test_name "scenario_${scene}")
+      add_test(NAME ${test_name} COMMAND mppi_scenario_sim
         --scenario ${CMAKE_CURRENT_SOURCE_DIR}/scenarios/${scene}.yaml
         --out-dir ${CMAKE_CURRENT_BINARY_DIR}/scenarios/${scene})
-      set_tests_properties(scenario_${scene} PROPERTIES LABELS "gpu;scenario" SKIP_RETURN_CODE 77 TIMEOUT 90)
+      set_tests_properties(${test_name} PROPERTIES LABELS "gpu;scenario" SKIP_RETURN_CODE 77 TIMEOUT 120)
+      if(scene MATCHES "/")
+        set_property(TEST ${test_name} APPEND PROPERTY LABELS moving)
+      endif()
     endforeach()
     ament_find_gtest()
 

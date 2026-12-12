@@ -213,4 +213,22 @@ maneuver: {center_m: 20, offset_m: 3.5, begin_tick: 2, end_tick: 5}
   EXPECT_DOUBLE_EQ(scoring_path.at(20).y, 0);
   EXPECT_DOUBLE_EQ(scene.bypass->at(45).y, 0);
 }
+
+TEST(Scenario, HoldOnlyBeforeMovingAndCountConsecutiveRejections)
+{
+  EXPECT_THROW(
+    Scene(YAML::Load(R"(
+reference: {type: straight}
+hold_stopped_on_rejection: true
+)")),
+    std::invalid_argument);
+  Metrics m;
+  m.samples = 5;
+  m.held_steps = 2;
+  for (const bool rejected : {true, true, false, true}) m.attempt(rejected);
+  auto report = m.report(YAML::Load("max_consecutive_rejections: 1"), "accepted", "none");
+  EXPECT_EQ(report["max_consecutive_rejections"].as<int>(), 2);
+  EXPECT_EQ(report["executed_steps"].as<int>(), 2);
+  EXPECT_FALSE(report["passed"].as<bool>());
+}
 }  // namespace autoware::mppi_optimizer::scenario

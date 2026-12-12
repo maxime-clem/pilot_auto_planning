@@ -1,0 +1,8 @@
+# Explicit brake hold until the first accepted command. No moving-ego fallback.
+duration_s: 6
+reference: {type: straight, velocity_mps: 4}
+ego: {velocity_mps: 0}
+hold_stopped_on_rejection: true
+obstacles:
+  - {id: clearing, x: 4.7, y: 0, velocity_mps: 1.0, yaw_deg: 90, prediction: frozen}
+evaluation: {min_clearance_m: 0.1, min_progress_m: 3, max_consecutive_rejections: 40}

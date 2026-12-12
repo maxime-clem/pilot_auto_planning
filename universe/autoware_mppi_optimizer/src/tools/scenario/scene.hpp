@@ -203,6 +203,7 @@ struct Scene
   State initial;
   std::vector<Object> obstacles;
   std::string pass_target;
+  bool hold_stopped = false;
   std::optional<Path> bypass;
   int begin_tick = 0, end_tick = std::numeric_limits<int>::max();
   std::vector<Segment> borders;
@@ -212,7 +213,8 @@ struct Scene
   {
     keys(
       root, {"reference", "ego", "road", "obstacles", "optimizer", "duration_s", "evaluation",
-             "perturbation", "plant", "velocity_limit_mps", "pass_target", "maneuver"});
+             "perturbation", "plant", "velocity_limit_mps", "pass_target", "maneuver",
+             "hold_stopped_on_rejection"});
     const auto ref = root["reference"];
     keys(
       ref, {"type", "length_m", "radius_m", "amplitude_m", "wavelength_m", "transition_m",
@@ -259,6 +261,10 @@ struct Scene
       number(ego, "acceleration_mps2", 0),
       number(ego, "steering_rad", 0)};
     initial.pose.z = geometry.origin.z;
+    hold_stopped = root["hold_stopped_on_rejection"].as<bool>(false);
+    if (hold_stopped && (initial.speed != 0 || initial.accel != 0 || initial.steer != 0))
+      throw std::invalid_argument(
+        "Holding on rejection requires a stationary start with zero steering");
     if (root["velocity_limit_mps"]) {
       limits.max_velocity = number(root, "velocity_limit_mps", 0);
       if (*limits.max_velocity < 0) throw std::invalid_argument("Negative velocity limit");

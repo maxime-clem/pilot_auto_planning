@@ -96,6 +96,13 @@ struct Clearance
 struct Metrics
 {
   size_t samples = 0;
+  size_t held_steps = 0, rejection_streak = 0, max_rejection_streak = 0;
+
+  void attempt(bool rejected)
+  {
+    rejection_streak = rejected ? rejection_streak + 1 : 0;
+    max_rejection_streak = std::max(max_rejection_streak, rejection_streak);
+  }
   double lateral_sq = 0, yaw_sq = 0, velocity_sq = 0, max_error = 0, final_error = 0, progress = 0;
   double max_jerk = 0, max_steer_rate = 0, max_lateral_accel = 0, max_accel = 0, overspeed = 0;
   Clearance actual, reference, optimized, forecast;
@@ -198,10 +205,11 @@ struct Metrics
   YAML::Node report(const YAML::Node & eval, const std::string & status, const std::string & reason)
   {
     keys(
-      eval, {"expected_status", "outcomes", "reason", "min_progress_m", "max_rms_lateral_m",
-             "max_final_lateral_m", "max_jerk_mps3", "min_clearance_m", "min_border_m",
-             "max_overspeed_mps", "require_collision_free", "max_final_speed_mps",
-             "min_horizon_clearance_m", "min_horizon_border_m", "max_lateral_jerk_mps3"});
+      eval,
+      {"expected_status", "outcomes", "max_consecutive_rejections", "reason", "min_progress_m",
+       "max_rms_lateral_m", "max_final_lateral_m", "max_jerk_mps3", "min_clearance_m",
+       "min_border_m", "max_overspeed_mps", "require_collision_free", "max_final_speed_mps",
+       "min_horizon_clearance_m", "min_horizon_border_m", "max_lateral_jerk_mps3"});
     const std::string expected =
       eval && eval["expected_status"] ? eval["expected_status"].as<std::string>() : "accepted";
     const double rms = std::sqrt(lateral_sq / samples);
@@ -222,7 +230,9 @@ struct Metrics
     }
     out["reason"] = reason;
     out["cycles"] = times.size();
-    out["executed_steps"] = samples - 1;
+    out["executed_steps"] = samples - 1 - held_steps;
+    out["held_steps"] = held_steps;
+    out["max_consecutive_rejections"] = max_rejection_streak;
     const auto clearance = actual.clearance;
     const auto border = actual.border;
     out["collision_samples"] = collisions;
@@ -268,6 +278,7 @@ struct Metrics
       if (!std::isfinite(value) || (minimum ? value < limit : value > limit))
         failures.push_back(key);
     };
+    check("max_consecutive_rejections", max_rejection_streak);
     check("max_final_speed_mps", previous.speed);
     check("min_horizon_clearance_m", optimized.clearance, true);
     check("min_horizon_border_m", optimized.border, true);
