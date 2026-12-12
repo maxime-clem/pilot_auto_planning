@@ -1,0 +1,10 @@
+duration_s: 3.0
+reference: {type: straight}
+perturbation:
+  seed: 42
+  frame_jitter_m: 0.05
+  jump_tick: 12
+  jump_m: 0.25
+  yaw_deg: 0.5
+  velocity_mps: 0.15
+  lateral_m: 0.02

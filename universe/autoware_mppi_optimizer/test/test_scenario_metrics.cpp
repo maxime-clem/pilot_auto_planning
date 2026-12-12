@@ -47,4 +47,18 @@ TEST(Scenario, MissingFieldsAndTyposFail)
   EXPECT_THROW(
     Scene(YAML::Load("reference: {type: straight}\nobstacles: [{x: 1}]")), std::invalid_argument);
 }
+TEST(Scenario, RepeatablePerturbation)
+{
+  const Scene scene(YAML::Load(R"(
+reference: {type: straight}
+perturbation: {seed: 7, lateral_m: 0.05, jump_tick: 5, jump_m: -0.3, points: 40}
+)"));
+  const Path path(scene.geometry);
+  const auto a = scene.reference(path, 0, 4);
+  const auto b = scene.reference(path, 0, 5);
+  EXPECT_EQ(a.points.size(), 40U);
+  EXPECT_EQ(a, scene.reference(path, 0, 4));
+  EXPECT_NE(a, b);
+  for (const auto & p : b.points) EXPECT_NEAR(p.pose.position.y, -0.3, 0.050001);
+}
 }  // namespace autoware::mppi_optimizer::scenario

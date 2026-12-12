@@ -22,7 +22,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <initializer_list>
-#include <optional>
+#include <random>
 
 namespace autoware::mppi_optimizer::scenario
 {
@@ -75,20 +75,66 @@ inline geometry_msgs::msg::Pose message(const Pose & p)
   return out;
 }
 
+struct Perturbation
+{
+  unsigned seed = 1;
+  int jump_tick = -1, count = detail::kMppiHorizon;
+  double lateral = 0, yaw = 0, velocity = 0, jitter = 0, jump = 0;
+
+  explicit Perturbation(const YAML::Node & node)
+  {
+    if (!node) return;
+    keys(
+      node, {"seed", "lateral_m", "yaw_deg", "velocity_mps", "frame_jitter_m", "jump_tick",
+             "jump_m", "points"});
+    seed = node["seed"].as<unsigned>(1);
+    jump_tick = node["jump_tick"].as<int>(-1);
+    count = node["points"].as<int>(detail::kMppiHorizon);
+    lateral = number(node, "lateral_m", 0);
+    yaw = number(node, "yaw_deg", 0) * M_PI / 180;
+    velocity = number(node, "velocity_mps", 0);
+    jitter = number(node, "frame_jitter_m", 0);
+    jump = number(node, "jump_m", 0);
+    if (std::min({lateral, yaw, velocity, jitter}) < 0 || (jump != 0 && jump_tick < 0))
+      throw std::invalid_argument("Noise amplitudes must be nonnegative and jumps need jump_tick");
+  }
+
+  void apply(Trajectory & ref, int tick) const
+  {
+    std::seed_seq seeds{seed, static_cast<unsigned>(tick)};
+    std::mt19937 engine(seeds);
+    auto noise = [&]() { return 2.0 * engine() / engine.max() - 1; };
+    const double shift = jitter * noise() + (jump_tick >= 0 && tick >= jump_tick ? jump : 0);
+    for (auto & pt : ref.points) {
+      auto & q = pt.pose.orientation;
+      const double heading = 2 * std::atan2(q.z, q.w);
+      const double offset = shift + lateral * noise();
+      pt.pose.position.x -= std::sin(heading) * offset;
+      pt.pose.position.y += std::cos(heading) * offset;
+      const double angle = heading + yaw * noise();
+      q.z = std::sin(angle / 2);
+      q.w = std::cos(angle / 2);
+      pt.longitudinal_velocity_mps =
+        std::max(0.0, pt.longitudinal_velocity_mps + velocity * noise());
+    }
+  }
+};
+
 struct Scene
 {
   Geometry geometry;
+  Perturbation perturbation;
   double speed;
   State initial;
   std::vector<Object> obstacles;
   std::vector<Segment> borders;
   FirstOrderDubinsMppiKinematicLimits limits;
 
-  explicit Scene(const YAML::Node & root)
+  explicit Scene(const YAML::Node & root) : perturbation(root["perturbation"])
   {
     keys(
       root, {"reference", "ego", "road", "obstacles", "optimizer", "duration_s", "evaluation",
-             "velocity_limit_mps"});
+             "perturbation", "velocity_limit_mps"});
     const auto ref = root["reference"];
     keys(
       ref, {"type", "length_m", "radius_m", "amplitude_m", "wavelength_m", "transition_m",
@@ -148,6 +194,13 @@ struct Scene
       if (o.length <= 0 || o.width <= 0) throw std::invalid_argument("Invalid obstacle size");
       obstacles.push_back(o);
     }
+  }
+
+  Trajectory reference(const Path & path, double s, int tick) const
+  {
+    auto ref = path.horizon(s, speed, geometry.type == "stop", perturbation.count);
+    perturbation.apply(ref, tick);
+    return ref;
   }
 
   TrackedObjects objects(double time) const

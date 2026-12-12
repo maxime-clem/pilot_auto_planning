@@ -136,7 +136,7 @@ int run(const Options & args)
   std::string status, reason;
   for (int tick = 0; tick < steps; ++tick) {
     const auto projection = path.project(ego.pose.x, ego.pose.y);
-    auto ref = path.horizon(projection.s, scene.speed, scene.geometry.type == "stop");
+    auto ref = scene.reference(path, projection.s, tick);
     ref.header.stamp = rclcpp::Time(1000000000LL + tick * 100000000LL);
     Odometry odom;
     odom.header = ref.header;
