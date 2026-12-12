@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <launch>
   <let name="share" value="$(find-pkg-share autoware_mppi_optimizer)"/>
+  <arg name="test_namespace" default="mppi_test"/>
   <arg name="scenario" default="$(var share)/scenarios/recovery.yaml"/>
   <arg name="modifier_params" default="$(var share)/config/scenario_modifier.param.yaml"/>
   <arg name="vehicle" default="$(var share)/config/scenario_vehicle.param.yaml"/>
   <arg name="simulator" default="$(var vehicle)"/>
   <group>
-    <push-ros-namespace namespace="mppi_test"/>
+    <push-ros-namespace namespace="$(var test_namespace)"/>
     <node pkg="autoware_mppi_optimizer" exec="mppi_scenario_publisher" name="reference" output="screen">
       <param name="scenario" value="$(var scenario)"/>
     </node>
