@@ -93,10 +93,9 @@ void publish()
   map->publish(bin);
   route->publish(route_msg);
   const auto & ego = scene.initial;
-  const auto s = path.project(ego.pose.x, ego.pose.y).s;
   int tick = 0;
   auto timer = node->create_wall_timer(std::chrono::milliseconds(100), [&]() {
-    auto ref = scene.reference(path, s, tick++);
+    auto ref = scene.reference(path, ego.pose, tick++);
     ref.header.stamp = node->now();
     Odometry state;
     state.header = ref.header;

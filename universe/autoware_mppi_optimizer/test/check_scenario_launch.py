@@ -124,7 +124,11 @@ def main():
                 launch.wait(timeout=12)
             except subprocess.TimeoutExpired:
                 os.killpg(launch.pid, signal.SIGTERM)
-                launch.wait(timeout=5)
+                try:
+                    launch.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(launch.pid, signal.SIGKILL)
+                    launch.wait()
         node.destroy_node()
         rclpy.shutdown()
 

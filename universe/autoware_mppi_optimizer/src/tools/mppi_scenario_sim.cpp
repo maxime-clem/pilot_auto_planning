@@ -20,6 +20,7 @@
 
 #include <cuda_runtime_api.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -63,27 +64,6 @@ struct Options
   }
 };
 
-std::vector<rclcpp::Parameter> overrides(const YAML::Node & map)
-{
-  std::vector<rclcpp::Parameter> values;
-  if (!map) return values;
-  if (!map.IsMap()) throw std::invalid_argument("Expected optimizer overrides");
-  for (const auto & item : map) {
-    const auto name = item.first.as<std::string>();
-    const auto key = "mppi_optimizer." + name;
-    const auto value = item.second.as<std::string>();
-    if (value == "true" || value == "false")
-      values.emplace_back(key, value == "true");
-    else if (
-      name == "max_iter" || name == "validation_interpolation_substeps" ||
-      name == "obstacle_costmap_time_step")
-      values.emplace_back(key, item.second.as<int>());
-    else
-      values.emplace_back(key, item.second.as<double>());
-  }
-  return values;
-}
-
 std::ofstream file(const fs::path & path)
 {
   std::ofstream stream;
@@ -98,7 +78,7 @@ int run(const Options & args)
   const auto root = YAML::LoadFile(args.scenario);
   const Scene scene(root);
   const Path path(scene.geometry);
-  auto p = loadParameters(args.params, args.info, args.simulator, overrides(root["optimizer"]));
+  auto p = loadParameters(args.params, args.info, args.simulator, root["optimizer"]);
   // Keep the standalone run self-contained even if the plugin enables its CSV logger.
   p.runtime.enable_debug_trajectory_log = false;
   FirstOrderDubinsMppiInterface solver;
@@ -128,17 +108,16 @@ int run(const Options & args)
   Metrics metrics;
   auto actual_vehicle = p.vehicle;
   actual_vehicle.wheel_base = model.wheelBase();
+  int last_tick = 0;
   auto record = [&](int k, FirstOrderDubinsMppiControl cmd) {
-    for (const auto & o : scene.obstacles) {
-      const auto pose = o.at(k * dt);
-      tracks << k << ',' << o.id << ',' << pose.x << ',' << pose.y << ',' << pose.yaw << ','
-             << o.length << ',' << o.width << '\n';
-    }
+    last_tick = k;
     const auto position = path.project(ego.pose.x, ego.pose.y);
     const double yaw_error = std::remainder(ego.pose.yaw - path.at(position.s).yaw, 2 * M_PI);
-    const double target = scene.geometry.type == "stop"
-                            ? scene.speed * std::sqrt(std::max(0.0, 1 - position.s / path.length()))
-                            : scene.speed;
+    double target = scene.geometry.type == "stop"
+                      ? scene.speed * std::sqrt(std::max(0.0, 1 - position.s / path.length()))
+                      : scene.speed;
+    if (scene.limits.max_velocity)
+      target = std::min<double>(target, *scene.limits.max_velocity);
     metrics.observe(
       scene, actual_vehicle, ego, k * dt, position.lateral, yaw_error, position.s - start, target);
     plant << k * dt << ',' << ego.pose.x << ',' << ego.pose.y << ',' << ego.pose.yaw << ','
@@ -153,8 +132,7 @@ int run(const Options & args)
   const int steps = args.frame ? 1 : static_cast<int>(std::lround(seconds / dt));
   std::string status, reason;
   for (int tick = 0; tick < steps; ++tick) {
-    const auto projection = path.project(ego.pose.x, ego.pose.y);
-    auto ref = scene.reference(path, projection.s, tick);
+    auto ref = scene.reference(path, ego.pose, tick);
     ref.header.stamp = rclcpp::Time(1000000000LL + tick * 100000000LL);
     Odometry odom;
     odom.header = ref.header;
@@ -217,6 +195,13 @@ int run(const Options & args)
     const auto & next = d.applied_plant;
     ego = model.advance(ego, next);
     record(tick + 1, next.applied_control);
+  }
+  for (int k = 0; k <= last_tick + detail::kMppiHorizon; ++k) {
+    for (const auto & o : scene.obstacles) {
+      const auto pose = o.at(k * dt);
+      tracks << k << ',' << o.id << ',' << pose.x << ',' << pose.y << ',' << pose.yaw << ','
+             << o.length << ',' << o.width << '\n';
+    }
   }
   horizons.close();
   cycles.close();

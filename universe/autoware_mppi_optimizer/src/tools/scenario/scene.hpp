@@ -96,6 +96,10 @@ struct Object
         throw std::invalid_argument(
           "Motion starts at zero time and offset and needs increasing times and nonnegative "
           "speeds");
+      if (
+        !knots.empty() && knot.lateral != knots.back().lateral &&
+        (knot.speed == 0 || knots.back().speed == 0))
+        throw std::invalid_argument("Changing lateral_m requires positive velocity at both knots");
       knots.push_back(knot);
     }
     speed = knots.front().speed;
@@ -312,14 +316,13 @@ struct Scene
     }
   }
 
-  Trajectory reference(const Path & path, double s, int tick) const
+  Trajectory reference(const Path & path, const Pose & ego, int tick) const
   {
     // Keep the scoring path fixed when a planner changes its intended maneuver.
     const bool active = bypass && tick >= begin_tick && tick < end_tick;
-    const auto origin = path.at(s);
-    auto ref = active ? bypass->horizon(
-                          bypass->project(origin.x, origin.y).s, speed, false, perturbation.count)
-                      : path.horizon(s, speed, geometry.type == "stop", perturbation.count);
+    const auto & reference_path = active ? *bypass : path;
+    const auto s = reference_path.project(ego.x, ego.y).s;
+    auto ref = reference_path.horizon(s, speed, geometry.type == "stop", perturbation.count);
     perturbation.apply(ref, tick);
     return ref;
   }

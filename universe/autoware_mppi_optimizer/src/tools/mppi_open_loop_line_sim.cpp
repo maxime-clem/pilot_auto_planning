@@ -454,8 +454,18 @@ int run(int argc, char ** argv)
     goal_x = speed * duration_s + static_cast<float>(kHorizon) * speed * kDt;
   }
 
+  if (vehicle_info_yaml.empty() != simulator_yaml.empty()) {
+    std::cerr << "Warning: incomplete vehicle YAML pair, using fallback geometry.\n";
+    vehicle_info_yaml.clear();
+    simulator_yaml.clear();
+  }
   auto [cost_params, runtime, vehicle] = autoware::mppi_optimizer::scenario::loadParameters(
     params_yaml, vehicle_info_yaml, simulator_yaml);
+  runtime.skip_if_invalid = false;
+  runtime.min_optimization_length = 0.0F;
+  runtime.ignore_obstacles = true;
+  runtime.ignore_road_borders = true;
+  runtime.ignore_drivable_area = true;
   runtime.enable_debug_trajectory_log = false;
   if (simulator_yaml.empty()) {
     // Preserve this tool's historical fallback.

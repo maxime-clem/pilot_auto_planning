@@ -112,6 +112,7 @@ Use unique alphanumeric IDs with optional underscores and hyphens. Missing IDs d
 `object_0`, `object_1` and so on. Times start at zero and strictly increase. Longitudinal
 speed is nonnegative and varies linearly between knots. Lateral offset in the initial heading
 frame starts at zero and follows a cubic transition with zero lateral speed at each knot.
+A lateral offset change requires positive longitudinal speed at both ends of the interval.
 Omitting an offset holds its previous value. After the last knot the object continues at
 its final speed and offset. The heading follows the velocity vector. For constant motion,
 use the top-level object field `velocity_mps` instead of a motion script.

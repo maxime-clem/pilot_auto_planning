@@ -14,6 +14,10 @@ ament_auto_add_library(mppi_trajectory_utils SHARED
   src/first_order_dubins/trajectory_utils.cpp
 )
 
+find_package(yaml-cpp REQUIRED)
+add_library(mppi_scenario_route STATIC src/tools/scenario/route.cpp)
+target_link_libraries(mppi_scenario_route mppi_trajectory_utils)
+
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_lint_auto REQUIRED)
@@ -24,6 +28,11 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_generate_cost_report.py"
   )
   set_tests_properties(test_cost_report_parser PROPERTIES LABELS "cost;unit" TIMEOUT 30)
+
+  ament_add_gtest(test_scenario_metrics test/test_scenario_metrics.cpp)
+  target_include_directories(test_scenario_metrics PRIVATE src/tools)
+  target_link_libraries(test_scenario_metrics mppi_scenario_route yaml-cpp)
+  set_tests_properties(test_scenario_metrics PROPERTIES LABELS "cpu;scenario" TIMEOUT 30)
 
   ament_add_gtest(test_scenario_reference test/test_scenario_reference.cpp)
   target_include_directories(test_scenario_reference PRIVATE src/tools)
@@ -340,9 +349,6 @@ if(CUDA_AVAIL)
   add_executable(mppi_offline_retune
     src/tools/mppi_offline_retune.cpp
   )
-  find_package(yaml-cpp REQUIRED)
-  add_library(mppi_scenario_route STATIC src/tools/scenario/route.cpp)
-  target_link_libraries(mppi_scenario_route mppi_trajectory_utils)
   ament_auto_add_executable(mppi_scenario_publisher src/tools/mppi_scenario_publisher.cpp)
   target_link_libraries(mppi_scenario_publisher mppi_scenario_route yaml-cpp)
   mppi_link_acados_runtime(mppi_scenario_publisher)
@@ -379,6 +385,7 @@ if(CUDA_AVAIL)
     $<INSTALL_INTERFACE:include>
   )
   target_link_libraries(mppi_open_loop_line_sim
+    yaml-cpp
     first_order_dubins_mppi
     ${PROJECT_NAME}
     rclcpp::rclcpp
@@ -397,16 +404,12 @@ if(CUDA_AVAIL)
   )
 
   if(BUILD_TESTING)
-    ament_add_gtest(test_scenario_metrics test/test_scenario_metrics.cpp)
-    target_include_directories(test_scenario_metrics PRIVATE src/tools)
-    target_link_libraries(test_scenario_metrics mppi_scenario_route yaml-cpp)
-    set_tests_properties(test_scenario_metrics PROPERTIES LABELS "cpu;scenario" TIMEOUT 30)
-
     foreach(scene straight blocked recovery parked
         interactions/shoulder interactions/yield interactions/cut_in interactions/crossing_clear
         traffic/a8_stream)
       string(REPLACE "/" "_" test_name "scenario_${scene}")
       add_test(NAME ${test_name} COMMAND mppi_scenario_sim
+        --params-yaml ${CMAKE_CURRENT_SOURCE_DIR}/config/mppi_optimizer.param.yaml
         --scenario ${CMAKE_CURRENT_SOURCE_DIR}/scenarios/${scene}.yaml
         --out-dir ${CMAKE_CURRENT_BINARY_DIR}/scenarios/${scene})
       set_tests_properties(${test_name} PROPERTIES LABELS "gpu;scenario" SKIP_RETURN_CODE 77 TIMEOUT 120)

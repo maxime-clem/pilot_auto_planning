@@ -33,7 +33,7 @@ public:
       node, {"type", "wheel_base", "steer_bias_rad", "steer_delay_s", "accel_delay_s",
              "steer_tau_s", "accel_tau_s"});
     if (!node) return;
-    const auto type = node["type"].as<std::string>();
+    const auto type = node["type"].as<std::string>("");
     if (type == "internal" && node.size() == 1) return;
     if (type != "independent")
       throw std::invalid_argument("Plant overrides require type independent");

@@ -36,7 +36,7 @@ obstacles: [{x: 0, y: 4, length_m: 4, width_m: 2, yaw_deg: 90}]
   const auto eval = YAML::Load("min_clearance_m: 1.1");
   EXPECT_FALSE(metrics.report(eval, "accepted", "none")["passed"].as<bool>());
   const Path path(scene.geometry);
-  auto ref = scene.reference(path, 0, 0);
+  auto ref = scene.reference(path, {}, 0);
   scene.obstacles.front().initial = {10, 0, 0};
   metrics.reference.horizon(scene, v, ref, 0);
   EXPECT_DOUBLE_EQ(metrics.reference.clearance, 0);
@@ -62,10 +62,10 @@ reference: {type: straight}
 perturbation: {seed: 7, lateral_m: 0.05, jump_tick: 5, jump_m: -0.3, points: 40}
 )"));
   const Path path(scene.geometry);
-  const auto a = scene.reference(path, 0, 4);
-  const auto b = scene.reference(path, 0, 5);
+  const auto a = scene.reference(path, {}, 4);
+  const auto b = scene.reference(path, {}, 5);
   EXPECT_EQ(a.points.size(), 40U);
-  EXPECT_EQ(a, scene.reference(path, 0, 4));
+  EXPECT_EQ(a, scene.reference(path, {}, 4));
   EXPECT_NE(a, b);
   for (const auto & p : b.points) EXPECT_NEAR(p.pose.position.y, -0.3, 0.050001);
 }
@@ -180,6 +180,41 @@ obstacles:
   EXPECT_NEAR(o.at(2).x, 10, 1e-8);
 }
 
+TEST(Scenario, RejectsMissingPlantType)
+{
+  EXPECT_THROW(Plant(YAML::Load("{wheel_base: 3}"), {}, {}), std::invalid_argument);
+}
+
+TEST(Scenario, RejectsLateralMotionEndingAtRest)
+{
+  EXPECT_THROW(
+    Scene(YAML::Load(R"(
+reference: {type: straight}
+obstacles:
+  - x: 2
+    y: 1
+    motion:
+      type: piecewise
+      states: [{time_s: 0, velocity_mps: 1}, {time_s: 2, velocity_mps: 0, lateral_m: 1}]
+)")),
+    std::invalid_argument);
+}
+
+TEST(Scenario, BypassHorizonStartsOneStepAheadOnRamp)
+{
+  Scene scene(YAML::Load(R"(
+reference: {type: straight, velocity_mps: 5}
+maneuver: {center_m: 20, offset_m: 3.5, begin_tick: 2, end_tick: 5}
+)"));
+  const auto ego = scene.bypass->at(10);
+  ASSERT_GT(ego.y, 0);
+  const auto ref = scene.reference(Path(scene.geometry), ego, 2);
+  const auto expected = scene.bypass->at(10 + scene.speed * dt);
+  ASSERT_FALSE(ref.points.empty());
+  EXPECT_NEAR(ref.points.front().pose.position.x, expected.x, 1e-8);
+  EXPECT_NEAR(ref.points.front().pose.position.y, expected.y, 1e-8);
+}
+
 TEST(Scenario, RejectsNonIncreasingMotionTimes)
 {
   EXPECT_THROW(
@@ -207,9 +242,9 @@ maneuver: {center_m: 20, offset_m: 3.5, begin_tick: 2, end_tick: 5}
     for (const auto & pt : trajectory.points) y = std::max(y, pt.pose.position.y);
     return y;
   };
-  EXPECT_DOUBLE_EQ(peak(scene.reference(scoring_path, 0, 1)), 0);
-  EXPECT_NEAR(peak(scene.reference(scoring_path, 0, 2)), 3.5, 0.01);
-  EXPECT_DOUBLE_EQ(peak(scene.reference(scoring_path, 0, 5)), 0);
+  EXPECT_DOUBLE_EQ(peak(scene.reference(scoring_path, {}, 1)), 0);
+  EXPECT_NEAR(peak(scene.reference(scoring_path, {}, 2)), 3.5, 0.01);
+  EXPECT_DOUBLE_EQ(peak(scene.reference(scoring_path, {}, 5)), 0);
   EXPECT_DOUBLE_EQ(scoring_path.at(20).y, 0);
   EXPECT_DOUBLE_EQ(scene.bypass->at(45).y, 0);
 }

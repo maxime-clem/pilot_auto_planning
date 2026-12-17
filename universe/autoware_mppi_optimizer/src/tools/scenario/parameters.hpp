@@ -19,9 +19,12 @@
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_runtime_options_ros.hpp"
 #include "autoware/mppi_optimizer/first_order_dubins_mppi_vehicle_params_ros.hpp"
 
+#include <yaml-cpp/yaml.h>
+
+#include <cstdint>
 #include <stdexcept>
 #include <string>
-#include <vector>
+#include <utility>
 
 namespace autoware::mppi_optimizer::scenario
 {
@@ -34,7 +37,7 @@ struct Parameters
 
 inline Parameters loadParameters(
   const std::string & path, const std::string & info, const std::string & simulator,
-  const std::vector<rclcpp::Parameter> & overrides = {})
+  const YAML::Node & overrides = YAML::Node(YAML::NodeType::Undefined))
 {
   if (info.empty() != simulator.empty()) {
     throw std::invalid_argument("Supply vehicle-info and simulator YAML together");
@@ -57,26 +60,46 @@ inline Parameters loadParameters(
   }
 
   rclcpp::NodeOptions options;
-  options.use_global_arguments(false).parameter_overrides(overrides);
+  options.use_global_arguments(false);
   if (!path.empty()) options.arguments({"--ros-args", "--params-file", path});
   rclcpp::Node node("mppi_sim_parameters", options);
   const std::string prefix = "mppi_optimizer.";
   declare_first_order_dubins_mppi_cost_params(node, prefix);
   declare_first_order_dubins_mppi_runtime_options(node, prefix);
+  const std::pair<std::string, float *> limits[] = {
+    {"max_lateral_jerk_mps3", &p.vehicle.max_lateral_jerk_mps3},
+    {"standstill_steer_rate_lim", &p.vehicle.standstill_steer_rate_lim},
+    {"restart_steer_command_rate_lim", &p.vehicle.restart_steer_command_rate_lim},
+    {"restart_steer_command_acceleration_lim", &p.vehicle.restart_steer_command_acceleration_lim},
+    {"restart_velocity_threshold_mps", &p.vehicle.restart_velocity_threshold_mps},
+  };
+  for (const auto & [name, value] : limits)
+    node.declare_parameter<double>(prefix + name, *value);
+
+  if (overrides) {
+    if (!overrides.IsMap()) throw std::invalid_argument("Expected optimizer overrides");
+    for (const auto & item : overrides) {
+      const auto key = prefix + item.first.as<std::string>();
+      if (!node.has_parameter(key)) throw std::invalid_argument("Unknown solver override " + key);
+      switch (node.get_parameter(key).get_type()) {
+        case rclcpp::ParameterType::PARAMETER_BOOL:
+          node.set_parameter(rclcpp::Parameter(key, item.second.as<bool>()));
+          break;
+        case rclcpp::ParameterType::PARAMETER_INTEGER:
+          node.set_parameter(rclcpp::Parameter(key, item.second.as<int64_t>()));
+          break;
+        case rclcpp::ParameterType::PARAMETER_DOUBLE:
+          node.set_parameter(rclcpp::Parameter(key, item.second.as<double>()));
+          break;
+        default:
+          throw std::invalid_argument("Unsupported solver override " + key);
+      }
+    }
+  }
   p.cost = get_first_order_dubins_mppi_cost_params(node, prefix);
   p.runtime = get_first_order_dubins_mppi_runtime_options(node, prefix);
-  auto limit = [&](const std::string & name, float & value) {
-    value = node.declare_parameter<double>(prefix + name, value);
-  };
-  limit("max_lateral_jerk_mps3", p.vehicle.max_lateral_jerk_mps3);
-  limit("standstill_steer_rate_lim", p.vehicle.standstill_steer_rate_lim);
-  limit("restart_steer_command_rate_lim", p.vehicle.restart_steer_command_rate_lim);
-  limit("restart_steer_command_acceleration_lim", p.vehicle.restart_steer_command_acceleration_lim);
-  limit("restart_velocity_threshold_mps", p.vehicle.restart_velocity_threshold_mps);
-  for (const auto & o : overrides) {
-    if (!node.has_parameter(o.get_name()))
-      throw std::invalid_argument("Unknown solver override " + o.get_name());
-  }
+  for (const auto & [name, value] : limits)
+    *value = node.get_parameter(prefix + name).as_double();
   return p;
 }
 }  // namespace autoware::mppi_optimizer::scenario

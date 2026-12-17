@@ -19,7 +19,9 @@ import argparse
 import copy
 import csv
 import itertools
+import os
 from pathlib import Path
+import re
 import subprocess
 
 from ament_index_python.packages import get_package_prefix
@@ -106,8 +108,15 @@ def main():
         if getattr(args, key):
             command.extend(["--" + key.replace("_", "-"), getattr(args, key)])
 
+    labels = [source.stem for source in args.scenarios]
+    if len(set(labels)) != len(labels):
+        paths = [source.absolute() for source in args.scenarios]
+        parent = Path(os.path.commonpath([path.parent for path in paths]))
+        labels = [path.relative_to(parent).with_suffix("").as_posix() for path in paths]
+
     rows = []
-    for source in args.scenarios:
+    for source, label in zip(args.scenarios, labels):
+        slug = re.sub(r"[^A-Za-z0-9_-]+", "_", label)
         scenario = yaml.safe_load(source.read_text())
         for settings in itertools.product(*(v for _, v in args.sweep)):
             trial = copy.deepcopy(scenario)
@@ -119,7 +128,7 @@ def main():
                 node[int(keys[-1]) if isinstance(node, list) else keys[-1]] = value
                 fields[".".join(keys)] = value
             for repeat in range(args.repeat):
-                folder = args.out_dir / f"{len(rows):04d}_{source.stem}"
+                folder = args.out_dir / f"{len(rows):04d}_{slug}"
                 folder.mkdir(parents=True, exist_ok=False)
                 config = folder / "scenario.yaml"
                 config.write_text(yaml.safe_dump(trial))
@@ -137,7 +146,7 @@ def main():
                 for name, distances in result.pop("objects", {}).items():
                     for metric, distance in distances.items():
                         result[f"objects.{name}.{metric}"] = distance
-                rows.append(dict(result, **fields, scenario=source.stem, trial=folder.name,
+                rows.append(dict(result, **fields, scenario=label, trial=folder.name,
                                  repeat=repeat, passed=passed, exit_code=run.returncode))
     with (args.out_dir / "comparison.csv").open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=sorted(set().union(*rows)))
